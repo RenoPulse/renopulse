@@ -254,6 +254,7 @@ export class Elm327Client {
         reject,
       };
 
+      this.trace(`CMD START ${traceText(command)}`);
       this.transport.write(`${command}\r`).catch((error: Error) => {
         if (this.pending?.command === command) {
           this.pending = null;
