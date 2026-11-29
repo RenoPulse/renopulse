@@ -1,4 +1,4 @@
-import { appendFileSync, existsSync, mkdirSync, renameSync, statSync } from "node:fs";
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { loadProfiles } from "./profiles";
 import { listSerialPorts } from "./serial/transport";
@@ -30,7 +30,8 @@ export function logToFile(message: string): void {
     mkdirSync(dir, { recursive: true });
     const file = join(dir, "renopulse.log");
     if (existsSync(file) && statSync(file).size > 1_000_000) {
-      renameSync(file, `${file}.old`);
+      copyFileSync(file, `${file}.old`);
+      writeFileSync(file, "", "utf8");
     }
     appendFileSync(file, `${new Date().toISOString()} ${message}\n`, "utf8");
   } catch {
@@ -119,6 +120,29 @@ export async function startServer(options: StartOptions): Promise<RunningServer>
   return { server: running, port, url, session };
 }
 
+function isLocalHostHeader(value: string | null): boolean {
+  if (!value) return false;
+  const host = value.trim().toLowerCase();
+  return (
+    host === "localhost" ||
+    host.startsWith("localhost:") ||
+    host === "127.0.0.1" ||
+    host.startsWith("127.0.0.1:") ||
+    host === "[::1]" ||
+    host.startsWith("[::1]:")
+  );
+}
+
+function isLocalOrigin(value: string | null): boolean {
+  if (!value) return true;
+  try {
+    const hostname = new URL(value).hostname.toLowerCase().replace(/^\[|\]$/g, "");
+    return hostname === "localhost" || hostname === "127.0.0.1" || hostname === "::1";
+  } catch {
+    return false;
+  }
+}
+
 async function handleRequest(
   request: Request,
   srv: Bun.Server<unknown>,
@@ -127,6 +151,10 @@ async function handleRequest(
 ): Promise<Response> {
   const url = new URL(request.url);
   const path = url.pathname;
+
+  if (!isLocalHostHeader(request.headers.get("host")) || !isLocalOrigin(request.headers.get("origin"))) {
+    return new Response("Forbidden", { status: 403 });
+  }
 
   if (path === "/ws") {
     const upgraded = srv.upgrade(request, { data: { id: crypto.randomUUID() } });
@@ -194,6 +222,11 @@ async function handleApi(
 
     if (request.method !== "POST") {
       return json({ ok: false, error: "Метод не поддерживается" }, 405);
+    }
+
+    const contentType = request.headers.get("content-type")?.toLowerCase() ?? "";
+    if (!contentType.startsWith("application/json")) {
+      return json({ ok: false, error: "POST запросы принимаются только как application/json" }, 415);
     }
 
     switch (path) {
@@ -272,7 +305,16 @@ async function handleApi(
         return json({ ok: true, state: session.state });
 
       case "/api/quit":
-        setTimeout(() => process.exit(0), 150);
+        setTimeout(() => {
+          const timeout = new Promise((resolve) => setTimeout(resolve, 5000));
+          void Promise.race([session.disconnect(), timeout])
+            .catch((error) => {
+              logToFile(
+                `[quit] ${error instanceof Error ? error.stack ?? error.message : String(error)}`,
+              );
+            })
+            .finally(() => process.exit(0));
+        }, 150);
         return json({ ok: true });
     }
 
