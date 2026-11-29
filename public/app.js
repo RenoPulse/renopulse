@@ -225,7 +225,8 @@
   function renderPorts() {
     const select = $("port-select");
     const stored = localStorage.getItem(STORAGE.port);
-    const current = select.value || stored || "";
+    const activePort = (state.connected || state.connecting) && state.port ? state.port : "";
+    const current = activePort || select.value || stored || "";
     select.innerHTML = "";
 
     const demo = new Option("Демо-стенд (симулятор)", "__sim__");
@@ -266,7 +267,8 @@
   function renderProfiles() {
     const select = $("profile-select");
     const stored = localStorage.getItem(STORAGE.profile);
-    const current = select.value || stored;
+    const activeProfile = (state.connected || state.connecting) && state.profileId ? state.profileId : "";
+    const current = activeProfile || select.value || stored;
     select.innerHTML = "";
     for (const profile of profiles) {
       select.add(new Option(profile.name, profile.id));
@@ -518,7 +520,10 @@
     $("fan-ring").style.stroke = fan.speed === 2 ? "var(--red)" : "var(--amber)";
 
     const status = $("fan-status");
-    if (fan.speed) {
+    if (fan.error) {
+      status.className = "fan-status err";
+      status.textContent = `Остановка не подтверждена: ${fan.error}. Проверьте вентилятор вручную и повторите СТОП.`;
+    } else if (fan.speed) {
       status.className = "fan-status on";
       status.textContent = `Скорость ${fan.speed} · ${fan.command || ""} · осталось ${left} с`;
     } else {
@@ -759,8 +764,14 @@
 
   async function stopFan() {
     try {
-      await api("/api/fan/stop", {});
-      toast("Тест вентилятора остановлен", "info");
+      const data = await api("/api/fan/stop", {});
+      state = data.state;
+      renderState();
+      if (state.fan?.error) {
+        toast(`Остановка не подтверждена: ${state.fan.error}`, "error", 9000);
+      } else {
+        toast("Тест вентилятора остановлен", "info");
+      }
     } catch (error) {
       toast(error.message, "error");
     }
@@ -807,6 +818,15 @@
       toast("Нет связи с адаптером", "warn");
       return;
     }
+    const compact = command.toUpperCase().replace(/\s+/g, "");
+    const dangerous = /^(04|10|11|14|27|28|2E|2F|30|31|34|35|36|37|3B|85)/.test(compact);
+    if (
+      dangerous &&
+      !window.confirm("Эта команда может менять состояние или записывать данные в ЭБУ. Отправить на свой риск?")
+    ) {
+      return;
+    }
+
     const output = $("raw-output");
     output.textContent = "…";
     try {

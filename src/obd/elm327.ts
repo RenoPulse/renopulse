@@ -308,7 +308,7 @@ function joinHexLines(lines: string[]): string {
     if (!line) continue;
 
     // Номер кадра вида "014" перед многофреймовым ответом.
-    if (!hasFrames && /^\d{3}$/.test(line)) continue;
+    if (/^\d{3}$/.test(line)) continue;
 
     // Заголовок CAN, если адаптер всё же показал его: "7E8 06 41 05 7B".
     if (/^[0-9A-F]{3}\s+[0-9A-F]{2}\s+/i.test(line)) {
@@ -324,6 +324,7 @@ function joinHexLines(lines: string[]): string {
 
 export function spacedHex(hex: string): string {
   const clean = normalizeHex(hex);
+  if (clean.length % 2 !== 0) return clean;
   const bytes: string[] = [];
   for (let i = 0; i < clean.length; i += 2) bytes.push(clean.slice(i, i + 2));
   return bytes.join(" ");

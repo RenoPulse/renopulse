@@ -82,7 +82,7 @@ export class VehicleSession {
   private activeFanAction: FanAction | null = null;
   private activeFanSpeed: FanSpeed | null = null;
   private fanRefreshFails = 0;
-  private stoppingFan = false;
+  private stoppingFanPromise: Promise<void> | null = null;
   private lastSecondsLeft = -1;
 
   private fanIds: { low?: string; high?: string } = {};
@@ -392,8 +392,9 @@ export class VehicleSession {
     }
 
     const bytes = payloadBytes(result);
-    if (bytes[0] === 0x7f) {
-      throw new Error(`ЭБУ отклонил стирание: ${nrcText(bytes[2])}`);
+    const nrcIndex = bytes.indexOf(0x7f);
+    if (nrcIndex >= 0) {
+      throw new Error(`ЭБУ отклонил стирание: ${nrcText(bytes[nrcIndex + 2])}`);
     }
 
     this.state.dtcs = { stored: [], pending: [], permanent: [], readAt: Date.now() };
@@ -402,19 +403,61 @@ export class VehicleSession {
   }
 
   setFanIds(ids: { low?: string; high?: string }): void {
-    const validate = (value: string | undefined): string | undefined => {
+    const validate = (value: string | undefined, speed: FanSpeed): string | undefined => {
       if (!value) return undefined;
-      const clean = normalizeHex(value);
-      if (clean.length < 2 || clean.length > 8 || clean.length % 2 !== 0) {
+      const clean = value.trim().toUpperCase().replace(/\s+/g, "");
+      if (!/^[0-9A-F]+$/.test(clean) || clean.length % 2 !== 0) {
+        throw new Error(`Некорректный ID «${value}»: нужны только hex-байты`);
+      }
+      if (clean.length < 2 || clean.length > 8) {
         throw new Error(`Некорректный ID «${value}»: нужно 1–4 байта в hex`);
+      }
+
+      const action = speed === 1 ? this.profile?.fan.low : this.profile?.fan.high;
+      const expectedLength =
+        action?.type === "kwp-output" ? 2 : action?.type === "uds-routine" ? 4 : null;
+      if (expectedLength && clean.length !== expectedLength) {
+        const bytes = expectedLength / 2;
+        const word = bytes === 1 ? "байт" : "байта";
+        throw new Error(
+          `Некорректный ID «${value}»: для этого профиля нужно ровно ${bytes} ${word} в hex`,
+        );
       }
       return clean;
     };
-    this.fanIds = { low: validate(ids.low), high: validate(ids.high) };
+    this.fanIds = { low: validate(ids.low, 1), high: validate(ids.high, 2) };
     this.log(
       "info",
       `ID вентилятора: низкая ${this.fanIds.low ?? "из профиля"}, высокая ${this.fanIds.high ?? "из профиля"}`,
     );
+  }
+
+  private async readPidNow(elm: Elm327Client, pid: string): Promise<number | undefined> {
+    const definition = PID_DEFINITIONS.find((item) => item.pid === pid);
+    if (!definition) return undefined;
+    try {
+      const result = await elm.command(`01 ${pid}`, { timeoutMs: 1800, quiet: true });
+      if (!result.ok) return undefined;
+      const bytes = payloadBytes(result);
+      const index = findResponse(bytes, 0x41, parseInt(pid, 16));
+      if (index < 0) return undefined;
+      const value = definition.decode(bytes.slice(index + 2));
+      return value !== undefined && Number.isFinite(value) ? value : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
+  private async readAdapterVoltageNow(elm: Elm327Client): Promise<number | null> {
+    try {
+      const result = await elm.command("ATRV", { timeoutMs: 1500, quiet: true });
+      const match = result.lines.join(" ").match(/(\d+(?:[.,]\d+)?)\s*V/i);
+      if (!match) return null;
+      const voltage = Number(match[1]?.replace(",", "."));
+      return Number.isFinite(voltage) ? voltage : null;
+    } catch {
+      return null;
+    }
   }
 
   async startFan(speed: FanSpeed, seconds: number): Promise<void> {
@@ -424,21 +467,11 @@ export class VehicleSession {
     if (!profile) throw new Error("Профиль не выбран");
 
     const duration = clamp(Math.round(seconds), 5, 120);
-    const rpm = this.state.live.rpm;
-    if (rpm !== undefined && rpm > 300) {
-      throw new Error(
-        "Двигатель работает. Тест вентилятора проводится только при включённом зажигании и заглушённом двигателе.",
-      );
-    }
-
-    const voltage = this.state.live.voltage ?? this.state.adapter?.voltage ?? null;
-    if (voltage !== null && voltage < 11) {
-      throw new Error(
-        `Напряжение ${voltage.toFixed(1)} В. Включите зажигание и зарядите АКБ — иначе тест небезопасен.`,
-      );
-    }
 
     if (this.state.fan.speed) await this.stopFan("перезапуск");
+    if (this.state.fan.speed) {
+      throw new Error("Предыдущий тест не остановлен. Повторите СТОП и проверьте вентилятор вручную.");
+    }
 
     const baseAction = speed === 1 ? profile.fan.low : profile.fan.high;
     const action = this.withOverride(baseAction, speed);
@@ -447,6 +480,36 @@ export class VehicleSession {
     this.suspendPolling = true;
     let result: ElmResult;
     try {
+      const rpmNow = await this.readPidNow(elm, "0C");
+      if (rpmNow !== undefined) this.state.live.rpm = round(rpmNow, 2);
+      const rpm = rpmNow ?? this.state.live.rpm;
+      if (rpm !== undefined && rpm > 300) {
+        throw new Error(
+          "Двигатель работает. Тест вентилятора проводится только при включённом зажигании и заглушённом двигателе.",
+        );
+      }
+      if (rpm === undefined) {
+        this.log(
+          "warn",
+          "Обороты двигателя не прочитаны — запуск возможен только после вашего визуального подтверждения, что двигатель заглушён",
+        );
+      }
+
+      const voltageNow = await this.readAdapterVoltageNow(elm);
+      if (voltageNow !== null) this.state.live.voltage = round(voltageNow, 2);
+      const voltage = voltageNow ?? this.state.live.voltage ?? this.state.adapter?.voltage ?? null;
+      if (voltage !== null && voltage < 11) {
+        throw new Error(
+          `Напряжение ${voltage.toFixed(1)} В. Включите зажигание и зарядите АКБ — иначе тест небезопасен.`,
+        );
+      }
+      if (voltage === null) {
+        this.log(
+          "warn",
+          "Напряжение АКБ не прочитано — запуск возможен только после вашей проверки состояния аккумулятора",
+        );
+      }
+
       this.log("warn", `Запуск вентилятора, скорость ${speed}: ${onCommand}`);
       result = await elm.command(onCommand, { timeoutMs: 6000 });
     } finally {
@@ -454,14 +517,23 @@ export class VehicleSession {
     }
 
     const bytes = payloadBytes(result);
-    if (bytes[0] === 0x7f) {
+    const nrcIndex = bytes.indexOf(0x7f);
+    if (nrcIndex >= 0) {
       throw new Error(
-        `ЭБУ отклонил команду (${onCommand}): ${nrcText(bytes[2])}. Проверьте ID в параметрах теста или профиль ЭБУ.`,
+        `ЭБУ отклонил команду (${onCommand}): ${nrcText(bytes[nrcIndex + 2])}. Проверьте ID в параметрах теста или профиль ЭБУ.`,
       );
     }
     if (!result.ok) {
       throw new Error(
         `Нет подтверждения от ЭБУ (${onCommand}): ${result.error ?? "нет ответа"}`,
+      );
+    }
+
+    const positiveService =
+      action.type === "kwp-output" ? 0x70 : action.type === "uds-routine" ? 0x71 : null;
+    if (positiveService !== null && !bytes.includes(positiveService)) {
+      throw new Error(
+        `ЭБУ не подтвердил включение вентилятора (${onCommand}): нет положительного ответа ${hexByte(positiveService)}`,
       );
     }
 
@@ -480,8 +552,12 @@ export class VehicleSession {
     this.emitState();
     this.log("ok", `Вентилятор включён: скорость ${speed}, автостоп через ${duration} с`);
 
-    const refreshMs = "refreshMs" in action ? action.refreshMs : undefined;
-    if (refreshMs && refreshMs > 0) {
+    const configuredRefreshMs = "refreshMs" in action ? action.refreshMs : undefined;
+    const refreshMs =
+      configuredRefreshMs && configuredRefreshMs > 0
+        ? clamp(Math.round(configuredRefreshMs), 1000, 30000)
+        : 0;
+    if (refreshMs > 0) {
       this.fanRefreshTimer = setInterval(() => {
         void this.refreshFan();
       }, refreshMs);
@@ -537,7 +613,11 @@ export class VehicleSession {
     try {
       const result = await elm.command(command, { timeoutMs: 3500, quiet: true });
       const bytes = payloadBytes(result);
-      if (!result.ok || bytes[0] === 0x7f) {
+      const positiveService =
+        action.type === "kwp-output" ? 0x70 : action.type === "uds-routine" ? 0x71 : null;
+      const rejected = bytes.indexOf(0x7f) >= 0;
+      const unconfirmed = positiveService !== null && !bytes.includes(positiveService);
+      if (!result.ok || rejected || unconfirmed) {
         this.fanRefreshFails++;
         this.log("warn", `Повтор команды вентилятора не принят (${this.fanRefreshFails}/3)`);
         if (this.fanRefreshFails >= 3) {
@@ -587,48 +667,84 @@ export class VehicleSession {
   }
 
   async stopFan(reason = "вручную"): Promise<void> {
-    if (this.stoppingFan) return;
-    this.stoppingFan = true;
+    if (this.stoppingFanPromise) return this.stoppingFanPromise;
+    const task = this.stopFanInternal(reason);
+    this.stoppingFanPromise = task;
     try {
-      const speed = this.state.fan.speed;
-      const action = this.activeFanAction;
-      this.clearFanTimers();
+      await task;
+    } finally {
+      if (this.stoppingFanPromise === task) this.stoppingFanPromise = null;
+    }
+  }
+
+  private async stopFanInternal(reason: string): Promise<void> {
+    const speed = this.state.fan.speed;
+    const action = this.activeFanAction;
+    const command = this.state.fan.command;
+    this.clearFanTimers();
+
+    if (!speed) {
       this.activeFanAction = null;
       this.activeFanSpeed = null;
+      return;
+    }
 
-      if (!speed) return;
+    let stopError: string | null = null;
+    if (action && this.elm?.isOpen) {
+      const off = this.offCommand(action);
+      if (!off) {
+        stopError = "в профиле не задана команда остановки";
+      } else {
+        try {
+          const result = await this.elm.command(off, { timeoutMs: 3000 });
+          const bytes = payloadBytes(result);
+          const nrcIndex = bytes.indexOf(0x7f);
+          const positiveService =
+            action.type === "kwp-output" ? 0x70 : action.type === "uds-routine" ? 0x71 : null;
+          if (!result.ok) {
+            stopError = `команда остановки «${off}»: ${result.error ?? "нет ответа"}`;
+          } else if (nrcIndex >= 0) {
+            stopError = `ЭБУ отклонил остановку: ${nrcText(bytes[nrcIndex + 2])}`;
+          } else if (positiveService !== null && !bytes.includes(positiveService)) {
+            stopError = `ЭБУ не подтвердил остановку ответом ${hexByte(positiveService)}`;
+          }
+        } catch (error) {
+          stopError = `команда остановки не отправлена: ${error instanceof Error ? error.message : String(error)}`;
+        }
+      }
+    } else if (action) {
+      stopError = "нет связи с адаптером";
+    }
 
+    if (stopError) {
       this.state.fan = {
-        speed: 0,
+        speed,
         until: null,
         total: 0,
         secondsLeft: 0,
-        command: null,
-        error: null,
+        command,
+        error: stopError,
       };
       this.emitState();
-
-      if (action && this.elm?.isOpen) {
-        const off = this.offCommand(action);
-        if (off) {
-          try {
-            const result = await this.elm.command(off, { timeoutMs: 3000 });
-            if (!result.ok) {
-              this.log("warn", `Команда остановки «${off}»: ${result.error ?? "нет ответа"}`);
-            }
-          } catch (error) {
-            this.log(
-              "warn",
-              `Команда остановки не отправлена: ${error instanceof Error ? error.message : String(error)}`,
-            );
-          }
-        }
-      }
-
-      this.log("info", `Тест вентилятора остановлен: ${reason}`);
-    } finally {
-      this.stoppingFan = false;
+      this.log(
+        "error",
+        `Остановка вентилятора не подтверждена (${stopError}). Проверьте вентилятор вручную и повторите СТОП.`,
+      );
+      return;
     }
+
+    this.activeFanAction = null;
+    this.activeFanSpeed = null;
+    this.state.fan = {
+      speed: 0,
+      until: null,
+      total: 0,
+      secondsLeft: 0,
+      command: null,
+      error: null,
+    };
+    this.emitState();
+    this.log("info", `Тест вентилятора остановлен: ${reason}`);
   }
 
   private clearFanTimers(): void {
@@ -694,6 +810,9 @@ export class VehicleSession {
     const elm = this.requireElm();
     const clean = command.trim();
     if (!clean) throw new Error("Пустая команда");
+    if (clean.length > 200) throw new Error("Команда слишком длинная");
+    if (/[\r\n]/.test(clean)) throw new Error("Команда должна быть одной строкой");
+    if (/[^\x20-\x7E]/.test(clean)) throw new Error("Команда содержит недопустимые символы");
     return elm.command(clean, { timeoutMs: 8000 });
   }
 
