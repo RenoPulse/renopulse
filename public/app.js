@@ -17,6 +17,11 @@
     { key: "load", name: "Нагрузка", unit: "%", digits: 0, min: 0, max: 100 },
     { key: "throttle", name: "Дроссель", unit: "%", digits: 0, min: 0, max: 100 },
     { key: "intake", name: "Темп. воздуха", unit: "°C", digits: 0, min: -20, max: 80 },
+    { key: "maf", name: "Расход воздуха", unit: "г/с", digits: 1, min: 0, max: 120 },
+    { key: "map", name: "Давление во впуске", unit: "кПа", digits: 0, min: 0, max: 110 },
+    { key: "fuelPressure", name: "Давление топлива", unit: "кПа", digits: 0, min: 0, max: 600 },
+    { key: "timingAdvance", name: "Опережение зажигания", unit: "°", digits: 1, min: -20, max: 60 },
+    { key: "fuelLevel", name: "Уровень топлива", unit: "%", digits: 0, min: 0, max: 100 },
     { key: "fuelTrimShort", name: "Краткосрочная коррекция", unit: "%", digits: 1, min: -25, max: 25 },
     { key: "fuelTrimLong", name: "Долгосрочная коррекция", unit: "%", digits: 1, min: -25, max: 25 },
     { key: "runtime", name: "Время с запуска", unit: "с", digits: 0, min: 0, max: 600 },
@@ -34,6 +39,9 @@
     ecu: null,
     live: {},
     dtcs: { stored: [], pending: [], permanent: [], readAt: null },
+    monitor: { mil: null, dtcCount: null, compressionIgnition: null, readiness: [], readAt: null },
+    freezeFrame: { dtc: null, values: {}, raw: null, readAt: null },
+    recording: { active: false, startedAt: null, samples: 0, lastSampleAt: null },
     fan: { speed: 0, until: null, total: 0, secondsLeft: 0, command: null, error: null },
     scanning: false,
     error: null,
@@ -49,6 +57,9 @@
   let pendingSpeed = 1;
   let lastError = "";
   let busy = false;
+  let chartSamples = [];
+  let lastChartSampleAt = 0;
+  const CHART_MAX_SAMPLES = 240;
 
   /* ----------------------------- API ----------------------------- */
 
@@ -449,6 +460,151 @@
     $("live-dot").classList.toggle("on", Boolean(state.connected));
   }
 
+  /* ---------------------------- Chart ---------------------------- */
+
+  function collectChartSample() {
+    if (!state.connected) {
+      drawChart();
+      return;
+    }
+    const now = Date.now();
+    if (now - lastChartSampleAt < 1000) return;
+    lastChartSampleAt = now;
+
+    const live = state.live || {};
+    const numeric = (value) => (Number.isFinite(Number(value)) ? Number(value) : null);
+    chartSamples.push({
+      t: now,
+      coolant: numeric(live.coolant),
+      voltage: numeric(live.voltage ?? state.adapter?.voltage),
+      fan: Number(state.fan?.speed || 0),
+    });
+    if (chartSamples.length > CHART_MAX_SAMPLES) {
+      chartSamples.splice(0, chartSamples.length - CHART_MAX_SAMPLES);
+    }
+    drawChart();
+  }
+
+  function drawChart() {
+    const canvas = $("live-chart");
+    if (!canvas) return;
+    const width = Math.max(280, Math.floor(canvas.getBoundingClientRect().width));
+    const height = 178;
+    const dpr = window.devicePixelRatio || 1;
+    if (canvas.width !== Math.floor(width * dpr) || canvas.height !== Math.floor(height * dpr)) {
+      canvas.width = Math.floor(width * dpr);
+      canvas.height = Math.floor(height * dpr);
+    }
+    canvas.style.height = `${height}px`;
+
+    const ctx = canvas.getContext("2d");
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, width, height);
+    ctx.fillStyle = "rgba(255,255,255,0.018)";
+    ctx.fillRect(0, 0, width, height);
+
+    if (chartSamples.length < 2) {
+      ctx.fillStyle = "#6f7f95";
+      ctx.font = "12px Segoe UI, sans-serif";
+      ctx.textAlign = "center";
+      ctx.fillText("График появится после нескольких секунд опроса", width / 2, height / 2);
+      return;
+    }
+
+    const left = 44;
+    const right = 12;
+    const plotWidth = width - left - right;
+    const t0 = chartSamples[0].t;
+    const t1 = Math.max(chartSamples[chartSamples.length - 1].t, t0 + 1000);
+    const x = (time) => left + ((time - t0) / (t1 - t0)) * plotWidth;
+    const yFor = (value, min, max, top, laneHeight) =>
+      top + (1 - clamp((value - min) / (max - min), 0, 1)) * laneHeight;
+
+    function lane(top, laneHeight, title, minText, maxText) {
+      ctx.strokeStyle = "rgba(148,163,184,0.18)";
+      ctx.lineWidth = 1;
+      ctx.strokeRect(left, top, plotWidth, laneHeight);
+      ctx.fillStyle = "#66788f";
+      ctx.font = "10px Segoe UI, sans-serif";
+      ctx.textAlign = "left";
+      ctx.fillText(title, 6, top + 11);
+      ctx.textAlign = "right";
+      ctx.fillText(maxText, left - 5, top + 10);
+      ctx.fillText(minText, left - 5, top + laneHeight);
+      for (const fraction of [0.5]) {
+        const y = top + laneHeight * fraction;
+        ctx.beginPath();
+        ctx.moveTo(left, y);
+        ctx.lineTo(left + plotWidth, y);
+        ctx.strokeStyle = "rgba(148,163,184,0.09)";
+        ctx.stroke();
+      }
+    }
+
+    lane(14, 66, "ОЖ", "40", "120");
+    lane(96, 48, "АКБ", "10", "15");
+
+    function dashedLimit(value, min, max, top, laneHeight, color) {
+      const y = yFor(value, min, max, top, laneHeight);
+      ctx.save();
+      ctx.setLineDash([4, 4]);
+      ctx.strokeStyle = color;
+      ctx.beginPath();
+      ctx.moveTo(left, y);
+      ctx.lineTo(left + plotWidth, y);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    dashedLimit(100, 40, 120, 14, 66, "rgba(248,113,113,0.42)");
+    dashedLimit(11, 10, 15, 96, 48, "rgba(251,191,36,0.42)");
+
+    function drawLine(key, min, max, top, laneHeight, color) {
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      let started = false;
+      for (const sample of chartSamples) {
+        if (sample[key] === null) {
+          started = false;
+          continue;
+        }
+        const px = x(sample.t);
+        const py = yFor(sample[key], min, max, top, laneHeight);
+        if (!started) {
+          ctx.moveTo(px, py);
+          started = true;
+        } else {
+          ctx.lineTo(px, py);
+        }
+      }
+      ctx.stroke();
+    }
+
+    drawLine("coolant", 40, 120, 14, 66, "#fb7185");
+    drawLine("voltage", 10, 15, 96, 48, "#38bdf8");
+
+    const stripTop = 158;
+    const stripHeight = 9;
+    ctx.fillStyle = "rgba(148,163,184,0.10)";
+    ctx.fillRect(left, stripTop, plotWidth, stripHeight);
+    for (let i = 0; i < chartSamples.length; i++) {
+      const sample = chartSamples[i];
+      if (!sample.fan) continue;
+      const next = chartSamples[i + 1];
+      const x0 = x(sample.t);
+      const x1 = next ? x(next.t) : x(sample.t) + Math.max(2, plotWidth / CHART_MAX_SAMPLES);
+      ctx.fillStyle = sample.fan === 2 ? "rgba(248,113,113,0.78)" : "rgba(251,191,36,0.72)";
+      ctx.fillRect(x0, stripTop, Math.max(2, x1 - x0), stripHeight);
+    }
+
+    ctx.fillStyle = "#66788f";
+    ctx.font = "10px Segoe UI, sans-serif";
+    ctx.textAlign = "right";
+    const minutes = Math.max(1, Math.round((t1 - t0) / 60000));
+    ctx.fillText(`последние ${minutes} мин`, width - 12, height - 3);
+  }
+
   /* ----------------------------- DTC ----------------------------- */
 
   function renderDtc() {
@@ -497,6 +653,73 @@
         list.appendChild(item);
       }
     }
+  }
+
+  function renderDiagnostics() {
+    const monitor = state.monitor || { mil: null, readiness: [], readAt: null };
+    const mil = $("mil-state");
+    if (monitor.mil === null || monitor.mil === undefined) {
+      mil.textContent = "не считано";
+      mil.className = "";
+    } else {
+      mil.textContent = monitor.mil ? "включена" : "выключена";
+      mil.className = monitor.mil ? "bad" : "ok";
+    }
+
+    const supported = (monitor.readiness || []).filter((item) => item.supported);
+    const incomplete = supported.filter((item) => item.complete === false);
+    const readiness = $("readiness-state");
+    if (!monitor.readAt) {
+      readiness.textContent = "не считано";
+      readiness.className = "";
+    } else if (!supported.length) {
+      readiness.textContent = "ЭБУ не сообщил";
+      readiness.className = "";
+    } else {
+      readiness.textContent = incomplete.length
+        ? `не готовы: ${incomplete.length}/${supported.length}`
+        : `готовы все (${supported.length})`;
+      readiness.className = incomplete.length ? "warn" : "ok";
+      readiness.title = incomplete.length
+        ? incomplete.map((item) => item.name).join(", ")
+        : supported.map((item) => item.name).join(", ");
+    }
+
+    const freezeBox = $("freeze-box");
+    const freeze = state.freezeFrame || { dtc: null, values: {} };
+    if (!freeze.dtc) {
+      freezeBox.hidden = true;
+      freezeBox.innerHTML = "";
+      return;
+    }
+
+    const rows = LIVE_DEFS
+      .filter((def) => freeze.values?.[def.key] !== undefined)
+      .map((def) => {
+        const value = freeze.values[def.key];
+        return `<div><span>${escapeHtml(def.name)}</span><b>${num(value, def.digits)} ${escapeHtml(def.unit)}</b></div>`;
+      })
+      .join("");
+    freezeBox.hidden = false;
+    freezeBox.innerHTML = `
+      <div class="freeze-title">Freeze frame <span class="mono">${escapeHtml(freeze.dtc)}</span></div>
+      ${rows || '<div class="freeze-empty">ЭБУ не вернул значения стандартных PID</div>'}
+    `;
+  }
+
+  function renderRecording() {
+    const recording = state.recording || { active: false, samples: 0 };
+    const button = $("btn-record-toggle");
+    const status = $("record-status");
+    button.classList.toggle("recording", Boolean(recording.active));
+    button.textContent = recording.active ? "■ Остановить" : "● Запись CSV";
+    button.disabled = !state.connected && !recording.active;
+    status.textContent = recording.active
+      ? `запись · ${recording.samples} точек`
+      : recording.samples
+        ? `готово · ${recording.samples} точек`
+        : "не записывается";
+    status.classList.toggle("on", Boolean(recording.active));
   }
 
   /* ----------------------------- Fan ----------------------------- */
@@ -611,7 +834,10 @@
     renderConnectionButton();
     renderGauges();
     renderLive();
+    collectChartSample();
     renderDtc();
+    renderDiagnostics();
+    renderRecording();
     renderFan();
     $("btn-scan").disabled = !state.connected || state.demo;
     $("btn-dtc-read").disabled = !state.connected;
@@ -717,6 +943,23 @@
       state = data.state;
       renderState();
       toast("Коды неисправностей стёрты", "ok");
+    } catch (error) {
+      toast(error.message, "error");
+    }
+  }
+
+  async function toggleRecording() {
+    try {
+      const active = Boolean(state.recording?.active);
+      const data = await api(active ? "/api/recording/stop" : "/api/recording/start", {});
+      state = data.state;
+      renderState();
+      toast(
+        active
+          ? `Запись остановлена, точек: ${state.recording?.samples ?? 0}. Нажмите «Скачать».`
+          : "Запись параметров начата",
+        active ? "info" : "ok",
+      );
     } catch (error) {
       toast(error.message, "error");
     }
@@ -911,6 +1154,12 @@
 
     $("btn-dtc-read").addEventListener("click", readDtcs);
     $("btn-dtc-clear").addEventListener("click", clearDtcs);
+    $("btn-record-toggle").addEventListener("click", toggleRecording);
+    $("btn-chart-clear").addEventListener("click", () => {
+      chartSamples = [];
+      lastChartSampleAt = 0;
+      drawChart();
+    });
     $("btn-scan").addEventListener("click", scanEcus);
     $("btn-identity").addEventListener("click", refreshIdentity);
     $("btn-apply-ids").addEventListener("click", () => applyFanIds(false));
@@ -945,6 +1194,8 @@
     document.addEventListener("keydown", (event) => {
       if (event.key === "Escape" && !$("modal").hidden) closeModal();
     });
+
+    window.addEventListener("resize", drawChart);
   }
 
   boot();

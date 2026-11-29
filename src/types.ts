@@ -22,6 +22,10 @@ export interface LiveData {
   fuelTrimLong?: number;
   runtime?: number;
   maf?: number;
+  map?: number;
+  fuelPressure?: number;
+  timingAdvance?: number;
+  fuelLevel?: number;
 }
 
 export type DtcKind = "stored" | "pending" | "permanent";
@@ -57,6 +61,35 @@ export interface DtcState {
   readAt: number | null;
 }
 
+export interface MonitorTest {
+  key: string;
+  name: string;
+  supported: boolean;
+  complete: boolean | null;
+}
+
+export interface MonitorState {
+  mil: boolean | null;
+  dtcCount: number | null;
+  compressionIgnition: boolean | null;
+  readiness: MonitorTest[];
+  readAt: number | null;
+}
+
+export interface FreezeFrameState {
+  dtc: string | null;
+  values: Partial<LiveData>;
+  raw: string | null;
+  readAt: number | null;
+}
+
+export interface RecordingState {
+  active: boolean;
+  startedAt: number | null;
+  samples: number;
+  lastSampleAt: number | null;
+}
+
 export interface VehicleState {
   connected: boolean;
   connecting: boolean;
@@ -69,6 +102,9 @@ export interface VehicleState {
   ecu: { name: string; address: string | null } | null;
   live: LiveData;
   dtcs: DtcState;
+  monitor: MonitorState;
+  freezeFrame: FreezeFrameState;
+  recording: RecordingState;
   fan: FanState;
   scanning: boolean;
   error: string | null;

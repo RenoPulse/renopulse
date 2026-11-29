@@ -1,6 +1,6 @@
 {
   "name": "renopulse",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": true,
   "description": "Диагностика Renault Logan через vLinker FS (ELM327) и тест вентилятора охлаждения",
   "type": "module",

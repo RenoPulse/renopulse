@@ -1824,3 +1824,179 @@ input:disabled {
     display: none;
   }
 }
+
+/* ---------- Diagnostics, chart and recording additions ---------- */
+
+.report-link {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin-top: 8px;
+  text-decoration: none;
+}
+
+.diag-summary {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid rgba(255, 255, 255, 0.05);
+}
+
+.diag-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 4px 0;
+  color: var(--dim);
+  font-size: 11px;
+}
+
+.diag-row b {
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 650;
+  text-align: right;
+}
+
+.diag-row b.ok {
+  color: var(--green);
+}
+
+.diag-row b.warn {
+  color: var(--amber);
+}
+
+.diag-row b.bad {
+  color: var(--red);
+}
+
+.freeze-box {
+  margin-top: 10px;
+  padding: 10px;
+  border: 1px solid rgba(76, 201, 240, 0.16);
+  border-radius: 10px;
+  background: rgba(76, 201, 240, 0.045);
+}
+
+.freeze-title {
+  margin-bottom: 7px;
+  color: #a9dbea;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.6px;
+  text-transform: uppercase;
+}
+
+.freeze-box div:not(.freeze-title):not(.freeze-empty) {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 3px 0;
+  color: var(--dim);
+  font-size: 10.5px;
+}
+
+.freeze-box div:not(.freeze-title):not(.freeze-empty) b {
+  color: var(--muted);
+  font-weight: 600;
+  text-align: right;
+}
+
+.freeze-empty {
+  color: var(--dim);
+  font-size: 10.5px;
+}
+
+.chart-card {
+  padding: 14px 14px 12px;
+}
+
+.chart-card .card-head {
+  margin-bottom: 8px;
+}
+
+#live-chart {
+  display: block;
+  width: 100%;
+  border-radius: 10px;
+  background: rgba(0, 0, 0, 0.12);
+}
+
+.chart-legend {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+  margin-top: 8px;
+  color: var(--dim);
+  font-size: 10px;
+}
+
+.chart-legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.legend-line {
+  width: 18px;
+  height: 2px;
+  border-radius: 2px;
+  display: inline-block;
+}
+
+.legend-line.coolant {
+  background: #fb7185;
+}
+
+.legend-line.voltage {
+  background: #38bdf8;
+}
+
+.legend-strip {
+  width: 18px;
+  height: 5px;
+  border-radius: 2px;
+  display: inline-block;
+  background: linear-gradient(90deg, rgba(251, 191, 36, 0.8), rgba(248, 113, 113, 0.8));
+}
+
+.record-panel {
+  display: grid;
+  grid-template-columns: auto auto 1fr;
+  align-items: center;
+  gap: 9px;
+  margin-top: 12px;
+  padding-top: 11px;
+  border-top: 1px solid rgba(255, 255, 255, 0.05);
+}
+
+.record-panel .btn {
+  height: 32px;
+  padding: 0 11px;
+  font-size: 11px;
+}
+
+.record-panel .link-btn {
+  font-size: 11px;
+}
+
+#btn-record-toggle.recording {
+  color: #ffd9d9;
+  border-color: rgba(255, 77, 79, 0.42);
+  background: rgba(255, 77, 79, 0.11);
+}
+
+.record-status {
+  min-width: 0;
+  color: var(--dim);
+  font-size: 10.5px;
+  text-align: right;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.record-status.on {
+  color: var(--red);
+}

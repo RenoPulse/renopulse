@@ -142,6 +142,9 @@ export class SimulatedTransport implements Transport {
     if (hex.startsWith("01") && hex.length >= 4) {
       return this.handlePid(hex.slice(2, 4));
     }
+    if (hex.startsWith("02") && hex.length >= 4) {
+      return this.handleFreezePid(hex.slice(2, 4));
+    }
 
     switch (hex) {
       case "03":
@@ -212,9 +215,16 @@ export class SimulatedTransport implements Transport {
   private handlePid(pid: string): void {
     switch (pid) {
       case "00":
-        return this.emit(["41 00 BE 3E B8 13"]);
-      case "01":
-        return this.emit(["41 01 00 07 E5 00"]);
+        return this.emit([`41 00 ${supportedPidMask(0x00)}`]);
+      case "20":
+        return this.emit([`41 20 ${supportedPidMask(0x20)}`]);
+      case "40":
+        return this.emit([`41 40 ${supportedPidMask(0x40)}`]);
+      case "01": {
+        const count = Math.min(this.storedDtcs.length, 0x7f);
+        const a = (count ? 0x80 : 0) | count;
+        return this.emit([`41 01 ${hexByte(a)} 07 E5 00`]);
+      }
       case "03":
         return this.emit(["41 03 02 00 00 00"]);
       case "04":
@@ -225,10 +235,16 @@ export class SimulatedTransport implements Transport {
         return this.emit(["41 06 80"]);
       case "07":
         return this.emit(["41 07 80"]);
+      case "0A":
+        return this.emit(["41 0A 96"]);
+      case "0B":
+        return this.emit(["41 0B 2D"]);
       case "0C":
         return this.emit(["41 0C 00 00"]);
       case "0D":
         return this.emit(["41 0D 00"]);
+      case "0E":
+        return this.emit(["41 0E 94"]);
       case "0F":
         return this.emit(["41 0F 3C"]);
       case "10":
@@ -239,8 +255,44 @@ export class SimulatedTransport implements Transport {
         return this.emit(["41 1F 0B B8"]);
       case "21":
         return this.emit(["41 21 00 00"]);
+      case "2F":
+        return this.emit(["41 2F 8A"]);
       case "42":
         return this.emit([`41 42 ${hexByte(Math.round((this.voltage * 1000) / 256))} ${hexByte(Math.round(this.voltage * 1000) % 256)}`]);
+      default:
+        return this.emit(["NO DATA"]);
+    }
+  }
+
+  private handleFreezePid(pid: string): void {
+    if (pid === "02") {
+      const dtc = this.storedDtcs[0] ?? this.permanentDtcs[0];
+      return this.emit([`42 02 ${dtc ? dtcBytes(dtc) : "00 00"}`]);
+    }
+
+    switch (pid) {
+      case "04":
+        return this.emit(["42 04 55"]);
+      case "05":
+        return this.emit(["42 05 83"]);
+      case "0B":
+        return this.emit(["42 0B 31"]);
+      case "0C":
+        return this.emit(["42 0C 0D AC"]);
+      case "0D":
+        return this.emit(["42 0D 00"]);
+      case "0E":
+        return this.emit(["42 0E 94"]);
+      case "0F":
+        return this.emit(["42 0F 3E"]);
+      case "10":
+        return this.emit(["42 10 01 C2"]);
+      case "11":
+        return this.emit(["42 11 4D"]);
+      case "2F":
+        return this.emit(["42 2F 8A"]);
+      case "42":
+        return this.emit(["42 42 2F C8"]);
       default:
         return this.emit(["NO DATA"]);
     }
@@ -288,6 +340,21 @@ export class SimulatedTransport implements Transport {
     }
     this.emit(["7F 31 12"]);
   }
+}
+
+function supportedPidMask(basePid: number): string {
+  const supported = new Set([
+    0x01, 0x03, 0x04, 0x05, 0x06, 0x07, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f,
+    0x10, 0x11, 0x1f, 0x20, 0x21, 0x2f, 0x40, 0x42,
+  ]);
+  const bytes = [0, 0, 0, 0];
+  for (let pid = basePid + 1; pid <= basePid + 32; pid++) {
+    if (!supported.has(pid)) continue;
+    const index = pid - basePid - 1;
+    const byteIndex = Math.floor(index / 8);
+    bytes[byteIndex] = (bytes[byteIndex] as number) | (1 << (7 - (index % 8)));
+  }
+  return bytes.map(hexByte).join(" ");
 }
 
 function asciiBytes(text: string): string {
