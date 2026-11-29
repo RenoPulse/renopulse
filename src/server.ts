@@ -1,5 +1,4 @@
-import { appendFileSync, copyFileSync, existsSync, mkdirSync, statSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { formatError, logFilePath, logToFile, readLogFile } from "./logging";
 import { loadProfiles } from "./profiles";
 import { listSerialPorts } from "./serial/transport";
 import type { EcuProfile, FanSpeed } from "./types";
@@ -23,30 +22,20 @@ export interface RunningServer {
 
 const VERSION = "1.0.0";
 
-export function logToFile(message: string): void {
-  try {
-    const base = process.env.LOCALAPPDATA ?? process.env.TEMP ?? process.cwd();
-    const dir = join(base, "RenoPulse");
-    mkdirSync(dir, { recursive: true });
-    const file = join(dir, "renopulse.log");
-    if (existsSync(file) && statSync(file).size > 1_000_000) {
-      copyFileSync(file, `${file}.old`);
-      writeFileSync(file, "", "utf8");
-    }
-    appendFileSync(file, `${new Date().toISOString()} ${message}\n`, "utf8");
-  } catch {
-    // Логирование не должно ронять приложение.
-  }
-}
+export { logToFile } from "./logging";
 
 export async function startServer(options: StartOptions): Promise<RunningServer> {
+  logToFile(
+    `===== RenoPulse ${VERSION} запуск pid=${process.pid} platform=${process.platform}/${process.arch} bun=${Bun.version} =====`,
+  );
   const profiles: EcuProfile[] = loadProfiles();
+  logToFile(`[server] профили: ${profiles.map((profile) => profile.id).join(", ") || "нет"}`);
   const session = new VehicleSession(profiles);
   const hostname = options.hostname ?? "127.0.0.1";
 
   session.onLog((entry) => {
-    if (entry.level === "error" || entry.level === "warn") {
-      logToFile(`[${entry.level}] ${entry.message}`);
+    if (entry.level !== "tx" && entry.level !== "rx") {
+      logToFile(`[session:${entry.level}] ${entry.message}`);
     }
   });
 
@@ -96,7 +85,12 @@ export async function startServer(options: StartOptions): Promise<RunningServer>
       });
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      if (!/address already in use|EADDRINUSE/i.test(message)) throw error;
+      const code = typeof error === "object" && error !== null && "code" in error ? String(error.code) : "";
+      if (!/address already in use|EADDRINUSE/i.test(`${message} ${code}`)) {
+        logToFile(`[server] ошибка запуска на порту ${port}: ${formatError(error)}`);
+        throw error;
+      }
+      logToFile(`[server] порт ${port} занят, пробую следующий`);
       port++;
     }
   }
@@ -114,8 +108,10 @@ export async function startServer(options: StartOptions): Promise<RunningServer>
   });
 
   const url = `http://${hostname}:${port}`;
+  logToFile(`[server] доступен на ${url}; файл журнала: ${logFilePath()}`);
   console.log(`RenoPulse ${VERSION} → ${url}`);
   console.log(`Профилей загружено: ${profiles.length}`);
+  console.log(`Журнал диагностики: ${logFilePath()}`);
 
   return { server: running, port, url, session };
 }
@@ -216,6 +212,16 @@ async function handleApi(
           return json({ ok: true, state: session.state });
         case "/api/logs":
           return json({ ok: true, logs: session.recentLogs() });
+        case "/api/loginfo":
+          return json({ ok: true, path: logFilePath() });
+        case "/api/logfile":
+          return new Response(readLogFile(), {
+            headers: {
+              "Content-Type": "text/plain; charset=utf-8",
+              "Content-Disposition": "attachment; filename=renopulse.log",
+              "Cache-Control": "no-store",
+            },
+          });
       }
       return json({ ok: false, error: "Неизвестный метод API" }, 404);
     }
@@ -309,9 +315,7 @@ async function handleApi(
           const timeout = new Promise((resolve) => setTimeout(resolve, 5000));
           void Promise.race([session.disconnect(), timeout])
             .catch((error) => {
-              logToFile(
-                `[quit] ${error instanceof Error ? error.stack ?? error.message : String(error)}`,
-              );
+              logToFile(`[quit] ${formatError(error)}`);
             })
             .finally(() => process.exit(0));
         }, 150);
@@ -321,7 +325,7 @@ async function handleApi(
     return json({ ok: false, error: "Неизвестный метод API" }, 404);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    logToFile(`[api ${path}] ${message}`);
+    logToFile(`[api ${path}] ${formatError(error)}`);
     return json({ ok: false, error: message }, 400);
   }
 }

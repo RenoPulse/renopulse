@@ -444,6 +444,7 @@ input:disabled {
   color: var(--muted);
   font: inherit;
   font-size: 11.5px;
+  text-decoration: none;
   cursor: pointer;
   transition: color 0.15s;
 }

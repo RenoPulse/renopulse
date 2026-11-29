@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { logToFile, startServer } from "./server";
+import { formatError, logToFile } from "./logging";
+import { startServer } from "./server";
 
 function flag(name: string): boolean {
   return process.argv.includes(`--${name}`);
@@ -24,11 +25,11 @@ if (!Number.isFinite(port) || port < 1 || port > 65535) {
 }
 
 process.on("uncaughtException", (error) => {
-  logToFile(`[uncaught] ${error.stack ?? error.message}`);
+  logToFile(`[uncaught] ${formatError(error)}`);
   console.error(error);
 });
 process.on("unhandledRejection", (reason) => {
-  logToFile(`[unhandled] ${String(reason)}`);
+  logToFile(`[unhandled] ${formatError(reason)}`);
   console.error(reason);
 });
 
@@ -56,12 +57,14 @@ async function shutdown(signal: string): Promise<void> {
   if (shuttingDown) return;
   shuttingDown = true;
   console.log(`\n${signal}: остановка RenoPulse…`);
+  logToFile(`[shutdown] ${signal}`);
   try {
     await running.session.disconnect();
-  } catch {
-    // ignore
+  } catch (error) {
+    logToFile(`[shutdown] ошибка отключения: ${formatError(error)}`);
   }
   running.server.stop();
+  logToFile("[shutdown] завершено");
   process.exit(0);
 }
 
@@ -103,7 +106,7 @@ function openBrowser(url: string): void {
       { stdio: ["ignore", "ignore", "ignore"] },
     ).unref();
   } catch (error) {
-    logToFile(`[browser] ${String(error)}`);
+    logToFile(`[browser] ${formatError(error)}`);
     Bun.spawn(["cmd", "/c", "start", "", url], {
       stdio: ["ignore", "ignore", "ignore"],
     }).unref();

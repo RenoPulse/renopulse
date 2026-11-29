@@ -6,6 +6,7 @@ import {
   type ElmResult,
 } from "../obd/elm327";
 import { PID_DEFINITIONS } from "../obd/pids";
+import { formatError, logToFile } from "../logging";
 import { SerialTransport, type Transport } from "../serial/transport";
 import { SimulatedTransport } from "../sim/simulator";
 import type {
@@ -144,6 +145,14 @@ export class VehicleSession {
     return this.elm;
   }
 
+  private createElm(transport: Transport): Elm327Client {
+    return new Elm327Client(
+      transport,
+      (level, message) => this.log(level, message),
+      (message) => logToFile(`[elm ${transport.label}] ${message}`),
+    );
+  }
+
   async connect(options: ConnectOptions): Promise<void> {
     if (this.state.connecting) throw new Error("Подключение уже выполняется");
     if (this.elm) await this.disconnect();
@@ -175,7 +184,7 @@ export class VehicleSession {
         const transport = new SimulatedTransport();
         await transport.open();
         this.transport = transport;
-        elm = new Elm327Client(transport, (level, message) => this.log(level, message));
+        elm = this.createElm(transport);
         this.elm = elm;
       } else {
         const opened = await this.openSerial(options.port, options.baudRate);
@@ -215,6 +224,7 @@ export class VehicleSession {
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       this.log("error", `Не удалось подключиться: ${message}`);
+      logToFile(`[connect] ${formatError(error)}`);
       try {
         await elm?.close();
       } catch {
@@ -241,8 +251,9 @@ export class VehicleSession {
       const transport = new SerialTransport(path, baudRate);
       let elm: Elm327Client | null = null;
       try {
+        this.log("info", `Проверка ${path} на ${baudRate} бод`);
         await transport.open();
-        elm = new Elm327Client(transport, (level, message) => this.log(level, message));
+        elm = this.createElm(transport);
         const identity = await elm.command("ATI", { timeoutMs: 1800 });
         if (!identity.ok) {
           throw new Error("адаптер не ответил на ATI");
@@ -251,6 +262,8 @@ export class VehicleSession {
         return { transport, elm, baudRate };
       } catch (error) {
         lastError = error instanceof Error ? error : new Error(String(error));
+        this.log("warn", `${path} @ ${baudRate}: ${lastError.message}`);
+        logToFile(`[serial ${path} @ ${baudRate}] ${formatError(lastError)}`);
         try {
           await elm?.close();
         } catch {

@@ -33,6 +33,7 @@ interface Pending {
 }
 
 type Logger = (level: LogLevel, message: string) => void;
+type TraceLogger = (message: string) => void;
 
 const ERROR_TOKENS = [
   "UNABLE TO CONNECT",
@@ -56,10 +57,15 @@ export class Elm327Client {
   constructor(
     readonly transport: Transport,
     private readonly log: Logger = () => {},
+    private readonly trace: TraceLogger = () => {},
   ) {
-    transport.onData((chunk) => this.onData(chunk));
+    transport.onData((chunk) => {
+      if (chunk && !this.pending) this.trace(`UNSOLICITED DATA << ${traceText(chunk)}`);
+      this.onData(chunk);
+    });
     transport.onClose((error) => {
       this.closed = true;
+      this.trace(`TRANSPORT CLOSE ${error ? error.stack ?? error.message : "без ошибки"}`);
       if (this.pending) {
         const pending = this.pending;
         this.pending = null;
@@ -176,6 +182,7 @@ export class Elm327Client {
   }
 
   async close(): Promise<void> {
+    this.trace("CLOSE requested");
     this.closed = true;
     if (this.pending) {
       const pending = this.pending;
@@ -184,6 +191,7 @@ export class Elm327Client {
       pending.reject(new Error("Соединение закрыто"));
     }
     await this.transport.close();
+    this.trace("CLOSE complete");
   }
 
   private onData(chunk: string): void {
@@ -217,11 +225,15 @@ export class Elm327Client {
   private exec(command: string, options: ElmOptions): Promise<ElmResult> {
     const timeoutMs = options.timeoutMs ?? 3500;
     const quiet = options.quiet ?? false;
+    const startedAt = performance.now();
 
     return new Promise<ElmResult>((resolve, reject) => {
       const timer = setTimeout(() => {
         if (this.pending?.command === command) this.pending = null;
         this.resync = true;
+        this.trace(
+          `TIMEOUT ${command} after=${timeoutMs}ms partial=${traceText(this.buffer) || "—"}`,
+        );
         reject(new ElmTimeoutError(command, timeoutMs));
       }, timeoutMs);
 
@@ -230,6 +242,9 @@ export class Elm327Client {
         timer,
         resolve: (text) => {
           const result = parseElmResponse(command, text);
+          this.trace(
+            `CMD ${command} ok=${result.ok ? "yes" : "no"} elapsed=${Math.round(performance.now() - startedAt)}ms quiet=${quiet ? "yes" : "no"} error=${result.error ?? "—"} hex=${result.hex || "—"} raw=${result.raw || "—"}`,
+          );
           if (!quiet) {
             this.log("tx", `→ ${command}`);
             this.log(result.ok ? "rx" : "warn", `← ${result.raw || result.error || "—"}`);
@@ -239,15 +254,25 @@ export class Elm327Client {
         reject,
       };
 
+      this.trace(`CMD START ${traceText(command)}`);
       this.transport.write(`${command}\r`).catch((error: Error) => {
         if (this.pending?.command === command) {
           this.pending = null;
           clearTimeout(timer);
+          this.trace(`WRITE ERROR ${command}: ${error.stack ?? error.message}`);
           reject(error);
         }
       });
     });
   }
+}
+
+function traceText(text: string, limit = 1200): string {
+  const escaped = text
+    .replace(/\r/g, "\\r")
+    .replace(/\n/g, "\\n")
+    .replace(/[\x00-\x08\x0B\x0C\x0E-\x1F]/g, (char) => `\\x${char.charCodeAt(0).toString(16).padStart(2, "0")}`);
+  return escaped.length > limit ? `${escaped.slice(0, limit)}…<${escaped.length - limit} chars>` : escaped;
 }
 
 function parseElmResponse(command: string, text: string): ElmResult {

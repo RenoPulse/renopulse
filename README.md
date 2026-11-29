@@ -118,7 +118,7 @@ ID вентилятора можно временно переопределит
 - Инициализация: `ATI`, `ATE0`, `ATL0`, `ATS0`, `ATH0`, `ATAL`, затем `ATSP4` (5-baud) или `ATSP5` (fast). Для K-line дополнительно `ATIB10`, `ATAT0`, `ATST FF` и заголовок `ATSH 81 <адрес> F1`.
 - `ATZ` намеренно не используется, чтобы не сбрасывать скорость UART адаптера.
 - Параметры опрашиваются по кругу; на время команд вентилятора опрос приостанавливается.
-- Логи ошибок и предупреждений пишутся в `%LOCALAPPDATA%\RenoPulse\renopulse.log`.
+- Подробный технический журнал пишется в `%LOCALAPPDATA%\RenoPulse\renopulse.log`: этапы подключения, все AT/OBD-команды (включая фоновые), сырые ответы адаптера, таймауты, ошибки и стеки исключений. Его можно скачать из интерфейса кнопкой **«Скачать»** в блоке «Журнал» и отправить для разбора ошибки. При ротации после 10 МБ предыдущая часть сохраняется в `renopulse.log.old` и тоже включается в скачиваемый файл.
 
 ## Структура проекта
 
@@ -140,7 +140,7 @@ scripts/               сборка exe и генерация иконки
 
 ## API для отладки
 
-`GET /api/health`, `/api/ports`, `/api/profiles`, `/api/state`, `/api/logs`
+`GET /api/health`, `/api/ports`, `/api/profiles`, `/api/state`, `/api/logs`, `/api/loginfo`, `/api/logfile`
 
 `POST /api/connect`, `/api/disconnect`, `/api/dtcs/read`, `/api/dtcs/clear`, `/api/fan/start`, `/api/fan/stop`, `/api/fan/ids`, `/api/raw`, `/api/scan`, `/api/identity`, `/api/quit`
 
