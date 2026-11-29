@@ -83,6 +83,7 @@ export class VehicleSession {
   private activeFanSpeed: FanSpeed | null = null;
   private fanRefreshFails = 0;
   private stoppingFanPromise: Promise<void> | null = null;
+  private fanStopGeneration = 0;
   private lastSecondsLeft = -1;
 
   private fanIds: { low?: string; high?: string } = {};
@@ -477,10 +478,18 @@ export class VehicleSession {
     const action = this.withOverride(baseAction, speed);
     const onCommand = this.onCommand(action);
 
+    const stopGeneration = this.fanStopGeneration;
+    const checkStopped = () => {
+      if (this.fanStopGeneration !== stopGeneration) {
+        throw new Error("Запуск вентилятора отменён командой СТОП");
+      }
+    };
+
     this.suspendPolling = true;
     let result: ElmResult;
     try {
       const rpmNow = await this.readPidNow(elm, "0C");
+      checkStopped();
       if (rpmNow !== undefined) this.state.live.rpm = round(rpmNow, 2);
       const rpm = rpmNow ?? this.state.live.rpm;
       if (rpm !== undefined && rpm > 300) {
@@ -496,6 +505,7 @@ export class VehicleSession {
       }
 
       const voltageNow = await this.readAdapterVoltageNow(elm);
+      checkStopped();
       if (voltageNow !== null) this.state.live.voltage = round(voltageNow, 2);
       const voltage = voltageNow ?? this.state.live.voltage ?? this.state.adapter?.voltage ?? null;
       if (voltage !== null && voltage < 11) {
@@ -511,16 +521,16 @@ export class VehicleSession {
       }
 
       this.log("warn", `Запуск вентилятора, скорость ${speed}: ${onCommand}`);
+      checkStopped();
       result = await elm.command(onCommand, { timeoutMs: 6000 });
     } finally {
       this.suspendPolling = false;
     }
 
-    const bytes = payloadBytes(result);
-    const nrcIndex = bytes.indexOf(0x7f);
-    if (nrcIndex >= 0) {
+    const { rejection, positiveService, confirmed } = fanResponse(result, onCommand, action);
+    if (rejection !== undefined) {
       throw new Error(
-        `ЭБУ отклонил команду (${onCommand}): ${nrcText(bytes[nrcIndex + 2])}. Проверьте ID в параметрах теста или профиль ЭБУ.`,
+        `ЭБУ отклонил команду (${onCommand}): ${nrcText(rejection)}. Проверьте ID в параметрах теста или профиль ЭБУ.`,
       );
     }
     if (!result.ok) {
@@ -529,9 +539,7 @@ export class VehicleSession {
       );
     }
 
-    const positiveService =
-      action.type === "kwp-output" ? 0x70 : action.type === "uds-routine" ? 0x71 : null;
-    if (positiveService !== null && !bytes.includes(positiveService)) {
+    if (positiveService !== null && !confirmed) {
       throw new Error(
         `ЭБУ не подтвердил включение вентилятора (${onCommand}): нет положительного ответа ${hexByte(positiveService)}`,
       );
@@ -612,12 +620,8 @@ export class VehicleSession {
     const command = this.onCommand(action);
     try {
       const result = await elm.command(command, { timeoutMs: 3500, quiet: true });
-      const bytes = payloadBytes(result);
-      const positiveService =
-        action.type === "kwp-output" ? 0x70 : action.type === "uds-routine" ? 0x71 : null;
-      const rejected = bytes.indexOf(0x7f) >= 0;
-      const unconfirmed = positiveService !== null && !bytes.includes(positiveService);
-      if (!result.ok || rejected || unconfirmed) {
+      const { rejection, confirmed } = fanResponse(result, command, action);
+      if (!result.ok || rejection !== undefined || !confirmed) {
         this.fanRefreshFails++;
         this.log("warn", `Повтор команды вентилятора не принят (${this.fanRefreshFails}/3)`);
         if (this.fanRefreshFails >= 3) {
@@ -678,6 +682,7 @@ export class VehicleSession {
   }
 
   private async stopFanInternal(reason: string): Promise<void> {
+    this.fanStopGeneration++;
     const speed = this.state.fan.speed;
     const action = this.activeFanAction;
     const command = this.state.fan.command;
@@ -697,15 +702,12 @@ export class VehicleSession {
       } else {
         try {
           const result = await this.elm.command(off, { timeoutMs: 3000 });
-          const bytes = payloadBytes(result);
-          const nrcIndex = bytes.indexOf(0x7f);
-          const positiveService =
-            action.type === "kwp-output" ? 0x70 : action.type === "uds-routine" ? 0x71 : null;
+          const { rejection, positiveService, confirmed } = fanResponse(result, off, action);
           if (!result.ok) {
             stopError = `команда остановки «${off}»: ${result.error ?? "нет ответа"}`;
-          } else if (nrcIndex >= 0) {
-            stopError = `ЭБУ отклонил остановку: ${nrcText(bytes[nrcIndex + 2])}`;
-          } else if (positiveService !== null && !bytes.includes(positiveService)) {
+          } else if (rejection !== undefined) {
+            stopError = `ЭБУ отклонил остановку: ${nrcText(rejection)}`;
+          } else if (positiveService !== null && !confirmed) {
             stopError = `ЭБУ не подтвердил остановку ответом ${hexByte(positiveService)}`;
           }
         } catch (error) {
@@ -877,6 +879,32 @@ function findResponse(bytes: number[], service: number, pid: number): number {
     if (bytes[i] === service && bytes[i + 1] === pid) return i;
   }
   return -1;
+}
+
+function fanResponse(result: ElmResult, command: string, action: FanAction) {
+  const requestedService = command.trim().slice(0, 2).toUpperCase();
+  const positiveService =
+    action.type === "kwp-output" ? 0x70 : action.type === "uds-routine" ? 0x71 : null;
+  let rejection: number | undefined;
+  let confirmed = positiveService === null;
+
+  for (const line of result.lines) {
+    // ELM numbers long responses from 0; later lines only carry continuation data.
+    const frame = line.match(/^(?:(\d+):\s*)?([\da-f ]+)$/i);
+    if (!frame?.[2] || (frame[1] !== undefined && frame[1] !== "0")) continue;
+
+    // Normally ATH0 hides CAN headers. Also accept displayed single and first frames.
+    const payload = frame[2].replace(/^[\da-f]{3}\s+(?:0[0-7]|1[\da-f]\s+[\da-f]{2})\s+/i, "");
+    const hex = normalizeHex(payload);
+    if (hex.length % 2 !== 0) continue;
+    const service = hex.slice(0, 2);
+    if (service === "7F" && hex.slice(2, 4) === requestedService && hex.length >= 6) {
+      rejection ??= parseInt(hex.slice(4, 6), 16);
+    }
+    if (positiveService !== null && service === hexByte(positiveService)) confirmed = true;
+  }
+
+  return { rejection, positiveService, confirmed };
 }
 
 function nrcText(code: number | undefined): string {
