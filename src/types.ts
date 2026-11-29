@@ -1,0 +1,141 @@
+export type FanSpeed = 1 | 2;
+
+export interface PortInfo {
+  path: string;
+  manufacturer?: string;
+  friendlyName?: string;
+  vendorId?: string;
+  productId?: string;
+  /** Похоже на USB-адаптер ELM327 / vLinker, а не на системный COM1. */
+  likelyAdapter: boolean;
+}
+
+export interface LiveData {
+  coolant?: number;
+  rpm?: number;
+  speed?: number;
+  intake?: number;
+  throttle?: number;
+  voltage?: number;
+  load?: number;
+  fuelTrimShort?: number;
+  fuelTrimLong?: number;
+  runtime?: number;
+  maf?: number;
+}
+
+export type DtcKind = "stored" | "pending" | "permanent";
+
+export interface Dtc {
+  code: string;
+  raw: string;
+  description: string;
+  kind: DtcKind;
+}
+
+export interface AdapterInfo {
+  name: string;
+  description?: string;
+  voltage: number | null;
+  protocol: string;
+  protocolCode?: string;
+}
+
+export interface FanState {
+  speed: 0 | FanSpeed;
+  until: number | null;
+  total: number;
+  secondsLeft: number;
+  command: string | null;
+  error: string | null;
+}
+
+export interface DtcState {
+  stored: Dtc[];
+  pending: Dtc[];
+  permanent: Dtc[];
+  readAt: number | null;
+}
+
+export interface VehicleState {
+  connected: boolean;
+  connecting: boolean;
+  demo: boolean;
+  port: string | null;
+  baudRate: number | null;
+  profileId: string | null;
+  adapter: AdapterInfo | null;
+  vin: string | null;
+  ecu: { name: string; address: string | null } | null;
+  live: LiveData;
+  dtcs: DtcState;
+  fan: FanState;
+  scanning: boolean;
+  error: string | null;
+  lastUpdate: number;
+}
+
+export type LogLevel = "info" | "ok" | "warn" | "error" | "tx" | "rx";
+
+export interface LogEntry {
+  id: number;
+  time: number;
+  level: LogLevel;
+  message: string;
+}
+
+export interface ConnectOptions {
+  port: string;
+  baudRate?: number;
+  profileId: string;
+  simulator?: boolean;
+}
+
+export interface FanStartOptions {
+  speed: FanSpeed;
+  seconds: number;
+}
+
+export type FanAction =
+  | {
+      /** Renault KWP2000: 30 <id> 00 <cycles> — тест выхода, один цикл ≈ 0.5 с. */
+      type: "kwp-output";
+      id: string;
+      cycles: number;
+      refreshMs: number;
+    }
+  | {
+      /** UDS: 31 01 <id> — запуск routine, 31 02 <id> — остановка. */
+      type: "uds-routine";
+      id: string;
+      refreshMs?: number;
+    }
+  | {
+      /** Произвольные команды ELM327. */
+      type: "raw";
+      on: string;
+      off?: string;
+      refreshMs?: number;
+    };
+
+export interface EcuProfile {
+  id: string;
+  name: string;
+  vehicle: string;
+  ecu: string;
+  description?: string;
+  /** Номер протокола ELM327: 0 auto, 4 KWP 5-baud, 5 KWP fast, 6 CAN 11/500, 7 CAN 29/500. */
+  protocol: string;
+  protocolCandidates?: string[];
+  header?: string;
+  session?: string[];
+  probe?: string;
+  testerPresent?: string;
+  fan: {
+    low: FanAction;
+    high: FanAction;
+  };
+  /** Команды проверены на реальном автомобиле. */
+  verified?: boolean;
+  notes?: string[];
+}

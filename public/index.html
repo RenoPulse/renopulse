@@ -1,0 +1,350 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="dark" />
+    <title>RenoPulse — диагностика Renault Logan</title>
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <div class="app">
+      <header class="topbar">
+        <div class="brand">
+          <div class="brand-mark">
+            <svg viewBox="0 0 64 64" aria-hidden="true">
+              <g fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round">
+                <circle cx="32" cy="32" r="4.5" fill="currentColor" stroke="none" />
+                <path d="M32 27.5c0-9 3-15.5 9-15.5 5 0 8 4 8 8 0 6-6 10-13 10" />
+                <path d="M32 27.5c0-9 3-15.5 9-15.5 5 0 8 4 8 8 0 6-6 10-13 10" transform="rotate(120 32 32)" />
+                <path d="M32 27.5c0-9 3-15.5 9-15.5 5 0 8 4 8 8 0 6-6 10-13 10" transform="rotate(240 32 32)" />
+              </g>
+            </svg>
+          </div>
+          <div>
+            <div class="brand-name">Reno<span>Pulse</span></div>
+            <div class="brand-sub">Logan · vLinker FS · ELM327</div>
+          </div>
+        </div>
+
+        <div class="top-status">
+          <div class="pill" id="pill-conn"><i class="dot"></i><span>Не подключено</span></div>
+          <div class="pill" id="pill-voltage"><span class="pill-label">АКБ</span><b>—</b></div>
+          <div class="pill wide" id="pill-protocol"><span class="pill-label">Протокол</span><b>—</b></div>
+          <button class="icon-btn" id="btn-quit" title="Завершить приложение">⏻</button>
+        </div>
+      </header>
+
+      <main class="grid">
+        <aside class="col col-left">
+          <section class="card">
+            <div class="card-head">
+              <h2>Подключение</h2>
+              <span class="badge" id="conn-mode">USB</span>
+            </div>
+
+            <label class="field">
+              <span>COM-порт</span>
+              <div class="row">
+                <select id="port-select"></select>
+                <button class="icon-btn" id="btn-refresh-ports" title="Обновить список портов">⟳</button>
+              </div>
+            </label>
+
+            <div class="row two">
+              <label class="field">
+                <span>Скорость</span>
+                <select id="baud-select">
+                  <option value="">Авто</option>
+                  <option value="38400">38400</option>
+                  <option value="115200">115200</option>
+                  <option value="9600">9600</option>
+                </select>
+              </label>
+              <label class="field">
+                <span>Профиль ЭБУ</span>
+                <select id="profile-select"></select>
+              </label>
+            </div>
+
+            <p class="profile-hint" id="profile-hint"></p>
+
+            <button class="btn btn-primary btn-block" id="btn-connect">Подключиться</button>
+            <div class="conn-note" id="conn-note">
+              <span class="dot small"></span> Зажигание включено, двигатель заглушён
+            </div>
+          </section>
+
+          <section class="card">
+            <div class="card-head">
+              <h2>Автомобиль</h2>
+              <button class="link-btn" id="btn-identity">Обновить</button>
+            </div>
+            <dl class="kv">
+              <div><dt>VIN</dt><dd class="mono" id="ecu-vin">—</dd></div>
+              <div><dt>ЭБУ</dt><dd id="ecu-name">—</dd></div>
+              <div><dt>Адрес</dt><dd class="mono" id="ecu-addr">—</dd></div>
+              <div><dt>Адаптер</dt><dd id="ecu-adapter">—</dd></div>
+            </dl>
+            <button class="btn btn-ghost btn-block" id="btn-scan">Поиск ЭБУ на K-line</button>
+          </section>
+
+          <section class="card dtc-card">
+            <div class="card-head">
+              <h2>Неисправности</h2>
+              <span class="badge" id="dtc-count">0</span>
+            </div>
+            <div class="dtc-actions">
+              <button class="btn btn-ghost" id="btn-dtc-read">Считать</button>
+              <button class="btn btn-danger-ghost" id="btn-dtc-clear">Стереть</button>
+            </div>
+            <div class="dtc-list empty" id="dtc-list">Коды ещё не считаны</div>
+          </section>
+        </aside>
+
+        <section class="col col-center">
+          <div class="gauges">
+            <article class="card gauge-card">
+              <div class="gauge-wrap">
+                <svg viewBox="0 0 200 200" class="gauge">
+                  <path class="arc-bg" d="M 43.43 156.57 A 80 80 0 1 1 156.57 156.57" pathLength="100" />
+                  <path
+                    class="arc-value coolant-arc"
+                    id="coolant-arc"
+                    d="M 43.43 156.57 A 80 80 0 1 1 156.57 156.57"
+                    pathLength="100"
+                    stroke-dasharray="100"
+                    stroke-dashoffset="100"
+                  />
+                  <g id="coolant-ticks" class="ticks"></g>
+                  <line class="needle" id="coolant-needle" x1="100" y1="100" x2="100" y2="38" />
+                  <circle class="needle-hub" cx="100" cy="100" r="7" />
+                </svg>
+                <div class="gauge-readout">
+                  <span id="coolant-value">—</span><small>°C</small>
+                </div>
+              </div>
+              <div class="gauge-label">Охлаждающая жидкость</div>
+              <div class="gauge-state" id="coolant-state">нет данных</div>
+            </article>
+
+            <article class="card gauge-card">
+              <div class="gauge-wrap">
+                <svg viewBox="0 0 200 200" class="gauge">
+                  <path class="arc-bg" d="M 43.43 156.57 A 80 80 0 1 1 156.57 156.57" pathLength="100" />
+                  <path
+                    class="arc-value rpm-arc"
+                    id="rpm-arc"
+                    d="M 43.43 156.57 A 80 80 0 1 1 156.57 156.57"
+                    pathLength="100"
+                    stroke-dasharray="100"
+                    stroke-dashoffset="100"
+                  />
+                  <g id="rpm-ticks" class="ticks"></g>
+                  <line class="needle" id="rpm-needle" x1="100" y1="100" x2="100" y2="38" />
+                  <circle class="needle-hub" cx="100" cy="100" r="7" />
+                </svg>
+                <div class="gauge-readout">
+                  <span id="rpm-value">—</span><small>об/мин</small>
+                </div>
+              </div>
+              <div class="gauge-label">Обороты двигателя</div>
+              <div class="gauge-state" id="rpm-state">нет данных</div>
+            </article>
+
+            <article class="card voltage-card">
+              <div class="volt-top">
+                <span class="volt-icon">⚡</span>
+                <span class="volt-label">Бортовая сеть</span>
+              </div>
+              <div class="volt-value"><span id="voltage-value">—</span><small>В</small></div>
+              <div class="volt-bar"><i id="voltage-bar"></i></div>
+              <div class="volt-hint" id="voltage-hint">нет данных</div>
+              <div class="volt-rows">
+                <div><span>Дроссель</span><b id="fuel-value">—</b></div>
+                <div><span>Скорость</span><b id="speed-value">—</b></div>
+              </div>
+            </article>
+          </div>
+
+          <section class="card fan-card" id="fan-card">
+            <div class="fan-head">
+              <div>
+                <h2>Тест вентилятора</h2>
+                <p>Принудительное включение 1-й и 2-й скорости через ЭБУ</p>
+              </div>
+              <div class="fan-timer" id="fan-timer">
+                <svg viewBox="0 0 48 48">
+                  <circle class="timer-bg" cx="24" cy="24" r="20" />
+                  <circle class="timer-value" id="fan-ring" cx="24" cy="24" r="20" pathLength="100" stroke-dasharray="100" stroke-dashoffset="100" />
+                </svg>
+                <span id="fan-seconds">—</span>
+              </div>
+            </div>
+
+            <div class="fan-buttons">
+              <button class="fan-btn" id="fan-low" data-speed="1">
+                <span class="fan-icon">
+                  <svg viewBox="0 0 64 64" aria-hidden="true">
+                    <g fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round">
+                      <circle cx="32" cy="32" r="4.5" fill="currentColor" stroke="none" />
+                      <path d="M32 27.5c0-9 3-15.5 9-15.5 5 0 8 4 8 8 0 6-6 10-13 10" />
+                      <path d="M32 27.5c0-9 3-15.5 9-15.5 5 0 8 4 8 8 0 6-6 10-13 10" transform="rotate(120 32 32)" />
+                      <path d="M32 27.5c0-9 3-15.5 9-15.5 5 0 8 4 8 8 0 6-6 10-13 10" transform="rotate(240 32 32)" />
+                    </g>
+                  </svg>
+                </span>
+                <span class="fan-title">1-я скорость</span>
+                <span class="fan-sub">Низкая · реле</span>
+                <span class="fan-state">Выкл</span>
+              </button>
+
+              <button class="fan-btn" id="fan-high" data-speed="2">
+                <span class="fan-icon fast">
+                  <svg viewBox="0 0 64 64" aria-hidden="true">
+                    <g fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round">
+                      <circle cx="32" cy="32" r="4.5" fill="currentColor" stroke="none" />
+                      <path d="M32 27.5c0-9 3-15.5 9-15.5 5 0 8 4 8 8 0 6-6 10-13 10" />
+                      <path d="M32 27.5c0-9 3-15.5 9-15.5 5 0 8 4 8 8 0 6-6 10-13 10" transform="rotate(120 32 32)" />
+                      <path d="M32 27.5c0-9 3-15.5 9-15.5 5 0 8 4 8 8 0 6-6 10-13 10" transform="rotate(240 32 32)" />
+                    </g>
+                  </svg>
+                </span>
+                <span class="fan-title">2-я скорость</span>
+                <span class="fan-sub">Высокая · реле + резистор</span>
+                <span class="fan-state">Выкл</span>
+              </button>
+
+              <button class="fan-btn stop" id="fan-stop" disabled>
+                <span class="stop-icon">■</span>
+                <span class="fan-title">СТОП</span>
+                <span class="fan-sub">Снять управление</span>
+                <span class="fan-state">&nbsp;</span>
+              </button>
+            </div>
+
+            <div class="fan-footer">
+              <div class="fan-status" id="fan-status">Вентилятор не активен</div>
+              <label class="fan-duration">
+                <span>Автостоп</span>
+                <select id="fan-duration">
+                  <option value="10">10 с</option>
+                  <option value="20" selected>20 с</option>
+                  <option value="30">30 с</option>
+                  <option value="60">60 с</option>
+                </select>
+              </label>
+            </div>
+
+            <details class="fan-advanced">
+              <summary>Параметры команд (для продвинутых)</summary>
+              <div class="advanced-grid">
+                <label class="field">
+                  <span>ID низкой скорости</span>
+                  <input id="fan-id-low" class="mono" maxlength="8" placeholder="9F" spellcheck="false" />
+                </label>
+                <label class="field">
+                  <span>ID высокой скорости</span>
+                  <input id="fan-id-high" class="mono" maxlength="8" placeholder="A0" spellcheck="false" />
+                </label>
+                <button class="btn btn-ghost" id="btn-apply-ids">Применить ID</button>
+              </div>
+              <p class="hint">
+                KWP2000: <code>30 ID 00 0A</code> · UDS: <code>31 01 ID</code>. Меняйте только если
+                знаете идентификаторы своего ЭБУ (DDT2000 / Renault Clip).
+              </p>
+            </details>
+          </section>
+
+          <section class="safety-card">
+            <span class="safety-icon">⚠</span>
+            <div>
+              <strong>Перед тестом</strong>
+              <p>
+                Зажигание включено, двигатель заглушён, рычаг в нейтрали, под капотом нет людей и
+                посторонних предметов. Вентилятор может включиться внезапно. Автостоп сработает по
+                таймеру, но кнопка СТОП всегда под рукой.
+              </p>
+            </div>
+          </section>
+        </section>
+
+        <aside class="col col-right">
+          <section class="card live-card">
+            <div class="card-head">
+              <h2>Параметры</h2>
+              <span class="live-dot" id="live-dot"></span>
+            </div>
+            <div class="live-list" id="live-list"></div>
+          </section>
+
+          <section class="card log-card">
+            <div class="card-head">
+              <h2>Журнал</h2>
+              <div class="log-tools">
+                <label class="switch"><input type="checkbox" id="log-autoscroll" checked /><span>Авто</span></label>
+                <button class="link-btn" id="btn-log-clear">Очистить</button>
+              </div>
+            </div>
+            <div class="log" id="log"></div>
+          </section>
+        </aside>
+      </main>
+
+      <footer class="card rawbar">
+        <div class="raw-head">
+          <span>Консоль ELM327</span>
+          <span class="raw-hint">Enter — отправить · команды выполняются на свой риск</span>
+        </div>
+        <div class="raw-row">
+          <input
+            id="raw-input"
+            class="mono"
+            placeholder="Например: 01 05 или AT RV"
+            autocomplete="off"
+            spellcheck="false"
+          />
+          <button class="btn btn-ghost" id="btn-raw-send">Отправить</button>
+        </div>
+        <pre class="raw-output mono" id="raw-output">—</pre>
+      </footer>
+    </div>
+
+    <div class="toasts" id="toasts"></div>
+
+    <div class="modal-backdrop" id="modal" hidden>
+      <div class="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+        <div class="modal-head">
+          <h3 id="modal-title">Подтверждение теста</h3>
+          <button class="icon-btn" id="modal-close" aria-label="Закрыть">✕</button>
+        </div>
+        <div class="modal-body">
+          <div class="modal-fan" id="modal-fan">
+            <svg viewBox="0 0 64 64" aria-hidden="true">
+              <g fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round">
+                <circle cx="32" cy="32" r="4.5" fill="currentColor" stroke="none" />
+                <path d="M32 27.5c0-9 3-15.5 9-15.5 5 0 8 4 8 8 0 6-6 10-13 10" />
+                <path d="M32 27.5c0-9 3-15.5 9-15.5 5 0 8 4 8 8 0 6-6 10-13 10" transform="rotate(120 32 32)" />
+                <path d="M32 27.5c0-9 3-15.5 9-15.5 5 0 8 4 8 8 0 6-6 10-13 10" transform="rotate(240 32 32)" />
+              </g>
+            </svg>
+          </div>
+          <p id="modal-text">Будет включена 1-я скорость вентилятора.</p>
+          <ul class="checklist">
+            <li><label><input type="checkbox" data-check /> Зажигание включено, двигатель не работает</label></li>
+            <li><label><input type="checkbox" data-check /> Автомобиль на нейтрали / на парковке</label></li>
+            <li><label><input type="checkbox" data-check /> Под капотом нет людей и посторонних предметов</label></li>
+          </ul>
+          <p class="modal-warn">Вентилятор может включиться внезапно. Не подносите руки к крыльчатке.</p>
+        </div>
+        <div class="modal-actions">
+          <button class="btn btn-ghost" id="modal-cancel">Отмена</button>
+          <button class="btn btn-danger" id="modal-confirm" disabled>Запустить</button>
+        </div>
+      </div>
+    </div>
+
+    <script src="/app.js"></script>
+  </body>
+</html>

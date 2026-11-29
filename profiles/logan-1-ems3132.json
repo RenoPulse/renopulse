@@ -1,0 +1,23 @@
+{
+  "id": "logan-1-ems3132",
+  "name": "Logan I · EMS3132",
+  "vehicle": "Renault Logan I / Dacia Logan (2004–2012)",
+  "ecu": "Siemens EMS3132, K-line",
+  "description": "Базовый профиль для Logan I с бензиновым 8-клапанным K7M и ЭБУ EMS3132. Диагностика по K-line (ISO 14230).",
+  "protocol": "5",
+  "protocolCandidates": ["5", "4", "0"],
+  "header": "8110F1",
+  "session": ["10 A0"],
+  "probe": "3E 00",
+  "testerPresent": "3E 00",
+  "fan": {
+    "low": { "type": "kwp-output", "id": "9F", "cycles": 10, "refreshMs": 4000 },
+    "high": { "type": "kwp-output", "id": "A0", "cycles": 10, "refreshMs": 4000 }
+  },
+  "verified": false,
+  "notes": [
+    "Тест выхода выполняется командой Renault KWP2000: 30 <ID> 00 <циклы>.",
+    "ID 9F (низкая) и A0 (высокая) подтверждены на Clio II с Sirius 32. Для EMS3132 их нужно проверить: если ЭБУ отвечает 7F 30 12, значит ID не поддерживается.",
+    "Адрес ЭБУ по умолчанию 0x10. Если нет ответа — нажмите «Поиск ЭБУ» или смените профиль на Sirius 32 (адрес 0x7A)."
+  ]
+}
