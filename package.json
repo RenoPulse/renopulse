@@ -1,0 +1,22 @@
+{
+  "name": "renopulse",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Диагностика Renault Logan через vLinker FS (ELM327) и тест вентилятора охлаждения",
+  "type": "module",
+  "scripts": {
+    "dev": "bun run src/index.ts",
+    "start": "bun run src/index.ts",
+    "sim": "bun run src/index.ts --sim --no-open",
+    "typecheck": "tsc --noEmit",
+    "build": "bun run scripts/build.ts",
+    "icon": "bun run scripts/make-icon.ts"
+  },
+  "dependencies": {
+    "serialport": "^13.0.0"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.4.5",
+    "typescript": "^7.0.2"
+  }
+}

@@ -1,0 +1,23 @@
+{
+  "id": "logan-2-uds",
+  "name": "Logan II · UDS",
+  "vehicle": "Renault Logan II / Sandero II (2014+)",
+  "ecu": "EMS3120 / EMS3125, CAN 11/500",
+  "description": "Профиль-шаблон для Logan II. Диагностика и чтение DTC работают по стандартным OBD/UDS. Команда включения вентилятора зависит от прошивки ЭБУ.",
+  "protocol": "6",
+  "protocolCandidates": ["6", "7", "0"],
+  "header": "7E0",
+  "session": ["10 03"],
+  "probe": "3E 00",
+  "testerPresent": "3E 00",
+  "fan": {
+    "low": { "type": "uds-routine", "id": "0203", "refreshMs": 3000 },
+    "high": { "type": "uds-routine", "id": "0204", "refreshMs": 3000 }
+  },
+  "verified": false,
+  "notes": [
+    "Routine ID 0203/0204 — только шаблон. Уточните идентификаторы в DDT2000 / Renault Clip для вашего ЭБУ.",
+    "ID можно изменить в блоке «Параметры теста» под кнопками вентилятора.",
+    "Если ЭБУ отвечает 7F 31 12 — routine не поддерживается."
+  ]
+}

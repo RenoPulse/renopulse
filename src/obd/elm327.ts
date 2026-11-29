@@ -1,0 +1,339 @@
+import type { EcuProfile, LogLevel } from "../types";
+import type { Transport } from "../serial/transport";
+import { normalizeHex } from "../util";
+
+export interface ElmResult {
+  command: string;
+  lines: string[];
+  /** Все hex-байты ответа без заголовков и номеров строк. */
+  hex: string;
+  ok: boolean;
+  error?: string;
+  raw: string;
+}
+
+export interface ElmOptions {
+  timeoutMs?: number;
+  /** Не писать команду/ответ в лог (например, для фонового опроса). */
+  quiet?: boolean;
+}
+
+export class ElmTimeoutError extends Error {
+  constructor(command: string, timeoutMs: number) {
+    super(`Адаптер не ответил на «${command}» за ${timeoutMs} мс`);
+    this.name = "ElmTimeoutError";
+  }
+}
+
+interface Pending {
+  command: string;
+  timer: ReturnType<typeof setTimeout>;
+  resolve: (text: string) => void;
+  reject: (error: Error) => void;
+}
+
+type Logger = (level: LogLevel, message: string) => void;
+
+const ERROR_TOKENS = [
+  "UNABLE TO CONNECT",
+  "CAN ERROR",
+  "BUS ERROR",
+  "BUFFER FULL",
+  "<DATA ERROR",
+  "DATA ERROR",
+  "STOPPED",
+  "NO DATA",
+  "ERR",
+];
+
+export class Elm327Client {
+  private buffer = "";
+  private pending: Pending | null = null;
+  private tail: Promise<unknown> = Promise.resolve();
+  private resync = false;
+  private closed = false;
+
+  constructor(
+    readonly transport: Transport,
+    private readonly log: Logger = () => {},
+  ) {
+    transport.onData((chunk) => this.onData(chunk));
+    transport.onClose((error) => {
+      this.closed = true;
+      if (this.pending) {
+        const pending = this.pending;
+        this.pending = null;
+        clearTimeout(pending.timer);
+        pending.reject(error ?? new Error("Соединение с адаптером потеряно"));
+      }
+    });
+  }
+
+  get isOpen(): boolean {
+    return !this.closed && this.transport.isOpen;
+  }
+
+  async command(command: string, options: ElmOptions = {}): Promise<ElmResult> {
+    if (this.closed || !this.transport.isOpen) {
+      throw new Error("Адаптер не подключён");
+    }
+    const run = () => this.exec(command, options);
+    const result = this.tail.then(run, run);
+    this.tail = result.then(
+      () => undefined,
+      () => undefined,
+    );
+    return result;
+  }
+
+  /**
+   * Настройка ELM327 и выбор протокола. ATZ намеренно не отправляется:
+   * на части USB-адаптеров сброс меняет скорость UART и рвёт связь.
+   */
+  async init(profile: EcuProfile): Promise<{
+    adapter: string;
+    protocol: string;
+    protocolCode: string;
+    voltage: number | null;
+    protocolUsed: string;
+  }> {
+    const identity = await this.command("ATI", { timeoutMs: 2500 });
+    const adapter = identity.lines[0]?.trim() || "ELM327";
+
+    await this.applyFormatting();
+    const protocolUsed = await this.selectProtocol(profile);
+
+    const dp = await this.command("ATDP", { timeoutMs: 2000 });
+    const dpn = await this.command("ATDPN", { timeoutMs: 2000 });
+    const rv = await this.command("ATRV", { timeoutMs: 2000 });
+
+    const voltageText = rv.lines.join(" ");
+    const voltageMatch = voltageText.match(/(\d+(?:[.,]\d+)?)\s*V/i);
+    const voltage = voltageMatch ? Number(voltageMatch[1]?.replace(",", ".")) : null;
+
+    return {
+      adapter,
+      protocol: dp.lines.join(" ").trim() || `ELM protocol ${protocolUsed}`,
+      protocolCode: dpn.lines.join(" ").trim() || protocolUsed,
+      voltage: Number.isFinite(voltage) ? voltage : null,
+      protocolUsed,
+    };
+  }
+
+  private async selectProtocol(profile: EcuProfile): Promise<string> {
+    const candidates = [
+      profile.protocol,
+      ...(profile.protocolCandidates ?? []),
+      "0",
+    ].filter((value, index, array) => array.indexOf(value) === index);
+
+    const probe = profile.probe ?? "3E 00";
+    let lastError: string | undefined;
+
+    for (const protocol of candidates) {
+      await this.command(`ATSP${protocol}`, { timeoutMs: 2000 });
+      // vLinker FS и часть клонов сбрасывают настройки формата при смене протокола.
+      await this.applyFormatting();
+
+      if (protocol === "4" || protocol === "5") {
+        // K-line Renault: 10400 бод, фиксированные тайминги.
+        await this.command("ATIB10", { timeoutMs: 2000, quiet: true });
+        await this.command("ATAT0", { timeoutMs: 2000, quiet: true });
+        await this.command("ATST FF", { timeoutMs: 2000, quiet: true });
+      } else {
+        await this.command("ATAT1", { timeoutMs: 2000, quiet: true });
+      }
+
+      if (profile.header) {
+        await this.command(`ATSH ${spacedHex(profile.header)}`, { timeoutMs: 2000 });
+      }
+      const result = await this.command(probe, { timeoutMs: 2800 });
+      if (result.ok) {
+        if (protocol !== profile.protocol) {
+          this.log(
+            "warn",
+            `Профиль рассчитывал на протокол ${profile.protocol}, но ЭБУ ответил на ${protocol}. Использую ${protocol}.`,
+          );
+        }
+        return protocol;
+      }
+      lastError = result.error ?? "нет ответа";
+    }
+
+    throw new Error(
+      `ЭБУ не отвечает (${lastError ?? "нет ответа"}). Проверьте зажигание, подключение K-line/CAN и профиль.`,
+    );
+  }
+
+  private async applyFormatting(): Promise<void> {
+    for (const cmd of ["ATE0", "ATL0", "ATS0", "ATH0", "ATAL"]) {
+      try {
+        await this.command(cmd, { timeoutMs: 2000, quiet: true });
+      } catch {
+        // Некоторые клоны не знают ATAL — это не критично.
+      }
+    }
+  }
+
+  async close(): Promise<void> {
+    this.closed = true;
+    if (this.pending) {
+      const pending = this.pending;
+      this.pending = null;
+      clearTimeout(pending.timer);
+      pending.reject(new Error("Соединение закрыто"));
+    }
+    await this.transport.close();
+  }
+
+  private onData(chunk: string): void {
+    this.buffer += chunk;
+
+    if (this.resync) {
+      const prompt = this.buffer.indexOf(">");
+      if (prompt === -1) return;
+      this.buffer = this.buffer.slice(prompt + 1);
+      this.resync = false;
+    }
+
+    if (!this.pending) {
+      // Без активной команды данные не нужны; защищаем буфер от роста.
+      if (this.buffer.length > 4096) this.buffer = "";
+      return;
+    }
+
+    const prompt = this.buffer.indexOf(">");
+    if (prompt === -1) return;
+
+    const text = this.buffer.slice(0, prompt);
+    this.buffer = this.buffer.slice(prompt + 1);
+
+    const pending = this.pending;
+    this.pending = null;
+    clearTimeout(pending.timer);
+    pending.resolve(text);
+  }
+
+  private exec(command: string, options: ElmOptions): Promise<ElmResult> {
+    const timeoutMs = options.timeoutMs ?? 3500;
+    const quiet = options.quiet ?? false;
+
+    return new Promise<ElmResult>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        if (this.pending?.command === command) this.pending = null;
+        this.resync = true;
+        reject(new ElmTimeoutError(command, timeoutMs));
+      }, timeoutMs);
+
+      this.pending = {
+        command,
+        timer,
+        resolve: (text) => {
+          const result = parseElmResponse(command, text);
+          if (!quiet) {
+            this.log("tx", `→ ${command}`);
+            this.log(result.ok ? "rx" : "warn", `← ${result.raw || result.error || "—"}`);
+          }
+          resolve(result);
+        },
+        reject,
+      };
+
+      this.transport.write(`${command}\r`).catch((error: Error) => {
+        if (this.pending?.command === command) {
+          this.pending = null;
+          clearTimeout(timer);
+          reject(error);
+        }
+      });
+    });
+  }
+}
+
+function parseElmResponse(command: string, text: string): ElmResult {
+  const raw = text.trim();
+  const rawLines = raw
+    .split(/\r\n|\r|\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+
+  const normalizedCommand = normalizeCommand(command);
+  const lines = rawLines.filter((line) => {
+    const normalizedLine = normalizeCommand(line);
+    if (normalizedLine === normalizedCommand) return false;
+    if (/^SEARCHING/i.test(line)) return false;
+    if (/^BUS INIT/i.test(line)) return false;
+    return true;
+  });
+
+  let error: string | undefined;
+  const upperRaw = lines.join(" ").toUpperCase();
+
+  if (lines.some((line) => line === "?")) {
+    error = "Адаптер не понимает команду";
+  } else {
+    for (const token of ERROR_TOKENS) {
+      if (upperRaw.includes(token)) {
+        error = token === "NO DATA" ? "Нет ответа от ЭБУ" : token;
+        break;
+      }
+    }
+  }
+
+  const hex = joinHexLines(lines);
+  const hasOk = lines.some((line) => line.toUpperCase() === "OK");
+
+  return {
+    command,
+    lines,
+    hex,
+    ok: !error && (hex.length > 0 || hasOk),
+    error,
+    raw: raw.replace(/\r\n|\r|\n/g, " | "),
+  };
+}
+
+function normalizeCommand(value: string): string {
+  return value.toUpperCase().replace(/[^A-Z0-9]/g, "");
+}
+
+function joinHexLines(lines: string[]): string {
+  const hasFrames = lines.some((line) => /^\d+:/.test(line));
+  const parts: string[] = [];
+
+  for (const original of lines) {
+    let line = original.trim();
+    if (line.toUpperCase() === "OK") continue;
+    line = line.replace(/^\d+:\s*/, "");
+    if (!line) continue;
+
+    // Номер кадра вида "014" перед многофреймовым ответом.
+    if (!hasFrames && /^\d{3}$/.test(line)) continue;
+
+    // Заголовок CAN, если адаптер всё же показал его: "7E8 06 41 05 7B".
+    if (/^[0-9A-F]{3}\s+[0-9A-F]{2}\s+/i.test(line)) {
+      line = line.replace(/^[0-9A-F]{3}\s+/i, "");
+    }
+
+    const hex = normalizeHex(line);
+    if (hex) parts.push(hex);
+  }
+
+  return parts.join("");
+}
+
+export function spacedHex(hex: string): string {
+  const clean = normalizeHex(hex);
+  const bytes: string[] = [];
+  for (let i = 0; i < clean.length; i += 2) bytes.push(clean.slice(i, i + 2));
+  return bytes.join(" ");
+}
+
+/** Полезная нагрузка ответа, начиная с байта сервиса. */
+export function payloadBytes(result: ElmResult): number[] {
+  const bytes: number[] = [];
+  for (let i = 0; i + 1 < result.hex.length; i += 2) {
+    bytes.push(parseInt(result.hex.slice(i, i + 2), 16));
+  }
+  return bytes;
+}

@@ -1,0 +1,767 @@
+import { parseDtcList } from "../obd/dtc";
+import {
+  Elm327Client,
+  payloadBytes,
+  spacedHex,
+  type ElmResult,
+} from "../obd/elm327";
+import { PID_DEFINITIONS } from "../obd/pids";
+import { SerialTransport, type Transport } from "../serial/transport";
+import { SimulatedTransport } from "../sim/simulator";
+import type {
+  AdapterInfo,
+  ConnectOptions,
+  Dtc,
+  DtcKind,
+  EcuProfile,
+  FanAction,
+  FanSpeed,
+  LiveData,
+  LogEntry,
+  LogLevel,
+  VehicleState,
+} from "../types";
+import { clamp, hexByte, isAsciiVin, normalizeHex, round } from "../util";
+
+const NRC: Record<number, string> = {
+  0x10: "общий отказ",
+  0x11: "сервис не поддерживается",
+  0x12: "подфункция/идентификатор не поддерживается",
+  0x13: "неверная длина сообщения",
+  0x21: "занято, повторите",
+  0x22: "условия не выполнены",
+  0x31: "параметр вне диапазона",
+  0x33: "доступ запрещён",
+  0x72: "ошибка программирования",
+  0x78: "ЭБУ обрабатывает запрос",
+};
+
+const BAUD_CANDIDATES = [38400, 115200, 9600];
+const MAX_LOGS = 400;
+
+function initialState(): VehicleState {
+  return {
+    connected: false,
+    connecting: false,
+    demo: false,
+    port: null,
+    baudRate: null,
+    profileId: null,
+    adapter: null,
+    vin: null,
+    ecu: null,
+    live: {},
+    dtcs: { stored: [], pending: [], permanent: [], readAt: null },
+    fan: { speed: 0, until: null, total: 0, secondsLeft: 0, command: null, error: null },
+    scanning: false,
+    error: null,
+    lastUpdate: Date.now(),
+  };
+}
+
+export class VehicleSession {
+  state: VehicleState = initialState();
+
+  private profiles: EcuProfile[];
+  private profile: EcuProfile | null = null;
+  private transport: Transport | null = null;
+  private elm: Elm327Client | null = null;
+
+  private stateListeners = new Set<(state: VehicleState) => void>();
+  private logListeners = new Set<(entry: LogEntry) => void>();
+  private logs: LogEntry[] = [];
+  private logId = 0;
+
+  private pollTimer: ReturnType<typeof setTimeout> | null = null;
+  private pollInFlight = false;
+  private suspendPolling = false;
+
+  private fanRefreshTimer: ReturnType<typeof setInterval> | null = null;
+  private fanTimeout: ReturnType<typeof setTimeout> | null = null;
+  private fanTicker: ReturnType<typeof setInterval> | null = null;
+  private activeFanAction: FanAction | null = null;
+  private activeFanSpeed: FanSpeed | null = null;
+  private fanRefreshFails = 0;
+  private stoppingFan = false;
+  private lastSecondsLeft = -1;
+
+  private fanIds: { low?: string; high?: string } = {};
+
+  constructor(profiles: EcuProfile[]) {
+    this.profiles = profiles;
+  }
+
+  setProfiles(profiles: EcuProfile[]): void {
+    this.profiles = profiles;
+  }
+
+  onState(listener: (state: VehicleState) => void): () => void {
+    this.stateListeners.add(listener);
+    return () => this.stateListeners.delete(listener);
+  }
+
+  onLog(listener: (entry: LogEntry) => void): () => void {
+    this.logListeners.add(listener);
+    return () => this.logListeners.delete(listener);
+  }
+
+  recentLogs(): LogEntry[] {
+    return [...this.logs];
+  }
+
+  log(level: LogLevel, message: string): void {
+    const entry: LogEntry = {
+      id: ++this.logId,
+      time: Date.now(),
+      level,
+      message,
+    };
+    this.logs.push(entry);
+    if (this.logs.length > MAX_LOGS) this.logs.splice(0, this.logs.length - MAX_LOGS);
+    for (const listener of this.logListeners) {
+      try {
+        listener(entry);
+      } catch {
+        // клиент отключился
+      }
+    }
+  }
+
+  private emitState(): void {
+    this.state.lastUpdate = Date.now();
+    for (const listener of this.stateListeners) {
+      try {
+        listener(this.state);
+      } catch {
+        // клиент отключился
+      }
+    }
+  }
+
+  private requireElm(): Elm327Client {
+    if (!this.elm?.isOpen) throw new Error("Нет связи с адаптером");
+    return this.elm;
+  }
+
+  async connect(options: ConnectOptions): Promise<void> {
+    if (this.state.connecting) throw new Error("Подключение уже выполняется");
+    if (this.elm) await this.disconnect();
+
+    const profile = this.profiles.find((p) => p.id === options.profileId);
+    if (!profile) throw new Error(`Профиль «${options.profileId}» не найден`);
+
+    this.profile = profile;
+    this.fanIds = {};
+    this.state = {
+      ...initialState(),
+      connecting: true,
+      demo: Boolean(options.simulator),
+      port: options.port,
+      baudRate: options.baudRate ?? null,
+      profileId: profile.id,
+    };
+    this.emitState();
+    this.log(
+      "info",
+      options.simulator
+        ? "Запуск демо-стенда (виртуальный vLinker FS + ЭБУ Renault)"
+        : `Подключение к ${options.port} (${profile.name})`,
+    );
+
+    let elm: Elm327Client | null = null;
+    try {
+      if (options.simulator) {
+        const transport = new SimulatedTransport();
+        await transport.open();
+        this.transport = transport;
+        elm = new Elm327Client(transport, (level, message) => this.log(level, message));
+        this.elm = elm;
+      } else {
+        const opened = await this.openSerial(options.port, options.baudRate);
+        this.transport = opened.transport;
+        elm = opened.elm;
+        this.elm = elm;
+        this.state.baudRate = opened.baudRate;
+      }
+
+      const info = await elm.init(profile);
+      this.state.adapter = {
+        name: info.adapter,
+        protocol: info.protocol,
+        protocolCode: info.protocolCode,
+        voltage: info.voltage,
+      };
+      this.log("ok", `Адаптер: ${info.adapter} · ${info.protocol}`);
+
+      for (const sessionCommand of profile.session ?? []) {
+        const result = await elm.command(sessionCommand, { timeoutMs: 3000 });
+        if (!result.ok) {
+          this.log(
+            "warn",
+            `Сессия «${sessionCommand}» не принята: ${result.error ?? "нет ответа"}`,
+          );
+        }
+      }
+
+      await this.identify(elm);
+
+      this.state.connected = true;
+      this.state.connecting = false;
+      this.state.error = null;
+      this.emitState();
+      this.log("ok", "Связь с автомобилем установлена");
+      this.startPolling();
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      this.log("error", `Не удалось подключиться: ${message}`);
+      try {
+        await elm?.close();
+      } catch {
+        // ignore
+      }
+      this.elm = null;
+      this.transport = null;
+      this.state.connecting = false;
+      this.state.connected = false;
+      this.state.error = message;
+      this.emitState();
+      throw error;
+    }
+  }
+
+  private async openSerial(
+    path: string,
+    requestedBaud?: number,
+  ): Promise<{ transport: SerialTransport; elm: Elm327Client; baudRate: number }> {
+    const candidates = requestedBaud ? [requestedBaud] : BAUD_CANDIDATES;
+    let lastError: Error | null = null;
+
+    for (const baudRate of candidates) {
+      const transport = new SerialTransport(path, baudRate);
+      let elm: Elm327Client | null = null;
+      try {
+        await transport.open();
+        elm = new Elm327Client(transport, (level, message) => this.log(level, message));
+        const identity = await elm.command("ATI", { timeoutMs: 1800 });
+        if (!identity.ok) {
+          throw new Error("адаптер не ответил на ATI");
+        }
+        this.log("info", `Порт ${path} открыт на ${baudRate} бод`);
+        return { transport, elm, baudRate };
+      } catch (error) {
+        lastError = error instanceof Error ? error : new Error(String(error));
+        try {
+          await elm?.close();
+        } catch {
+          // ignore
+        }
+        try {
+          await transport.close();
+        } catch {
+          // ignore
+        }
+      }
+    }
+
+    const hint =
+      lastError?.message.includes("Access denied") || lastError?.message.includes("BUSY")
+        ? " Порт занят другой программой (Renault Clip, Forscan, диагностический сканер)."
+        : "";
+    throw new Error(
+      `Не удалось открыть ${path}: ${lastError?.message ?? "нет связи"}.${hint} Проверьте драйвер USB-адаптера и выберите скорость вручную.`,
+    );
+  }
+
+  private async identify(elm: Elm327Client): Promise<void> {
+    const profile = this.profile;
+    if (!profile) return;
+
+    const headerBytes = normalizeHex(profile.header ?? "");
+    const address =
+      headerBytes.length >= 6 ? headerBytes.slice(2, 4).toUpperCase() : null;
+    this.state.ecu = { name: profile.ecu, address };
+
+    const vin = await this.readVin(elm);
+    if (vin) {
+      this.state.vin = vin;
+      this.log("ok", `VIN: ${vin}`);
+    } else {
+      this.log("warn", "VIN не прочитан — ЭБУ может не поддерживать mode 09/1A");
+    }
+
+    try {
+      const dtcs = await this.readDtcs();
+      const total = dtcs.stored.length + dtcs.pending.length + dtcs.permanent.length;
+      this.log("info", total ? `Считано кодов неисправностей: ${total}` : "Коды неисправностей не найдены");
+    } catch (error) {
+      this.log("warn", `Чтение DTC: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+
+  private async readVin(elm: Elm327Client): Promise<string | null> {
+    for (const command of ["09 02", "1A 90", "1A 91"]) {
+      try {
+        const result = await elm.command(command, { timeoutMs: 6500 });
+        if (!result.ok) continue;
+        const bytes = payloadBytes(result);
+        const text = bytes
+          .map((b) => (b >= 0x20 && b < 0x7f ? String.fromCharCode(b) : " "))
+          .join("");
+        const match = text.match(/[A-HJ-NPR-Z0-9]{17}/i);
+        if (match && isAsciiVin(match[0])) return match[0].toUpperCase();
+      } catch {
+        // пробуем следующий вариант
+      }
+    }
+    return null;
+  }
+
+  async disconnect(): Promise<void> {
+    this.stopPolling();
+    if (this.state.fan.speed) await this.stopFan("отключение");
+    this.clearFanTimers();
+
+    const elm = this.elm;
+    this.elm = null;
+    this.transport = null;
+    if (elm) {
+      try {
+        await elm.close();
+      } catch {
+        // ignore
+      }
+    }
+
+    this.state = {
+      ...initialState(),
+      profileId: this.state.profileId,
+      port: this.state.port,
+      demo: this.state.demo,
+    };
+    this.emitState();
+    this.log("info", "Отключено");
+  }
+
+  async readDtcs(): Promise<{
+    stored: Dtc[];
+    pending: Dtc[];
+    permanent: Dtc[];
+  }> {
+    const stored = await this.readDtcService("03", "stored");
+    const pending = await this.readDtcService("07", "pending");
+    const permanent = await this.readDtcService("0A", "permanent");
+
+    this.state.dtcs = {
+      stored,
+      pending,
+      permanent,
+      readAt: Date.now(),
+    };
+    this.emitState();
+    return { stored, pending, permanent };
+  }
+
+  private async readDtcService(service: string, kind: DtcKind): Promise<Dtc[]> {
+    const elm = this.requireElm();
+    let result = await elm.command(service, { timeoutMs: 4000 });
+
+    // На Renault K-line режим 03 часто недоступен — пробуем KWP2000 18.
+    if (!result.ok && service === "03") {
+      result = await elm.command("18 FF 00 FF", { timeoutMs: 4500 });
+    }
+
+    if (!result.ok) {
+      if (service !== "03") return [];
+      this.log("warn", `Чтение DTC (${service}): ${result.error ?? "нет ответа"}`);
+      return [];
+    }
+
+    return parseDtcList(payloadBytes(result), kind);
+  }
+
+  async clearDtcs(): Promise<void> {
+    const elm = this.requireElm();
+    this.log("warn", "Стирание кодов неисправностей…");
+
+    let result = await elm.command("04", { timeoutMs: 5000 });
+    if (!result.ok) {
+      result = await elm.command("14 FF 00", { timeoutMs: 5000 });
+    }
+    if (!result.ok) {
+      throw new Error(`ЭБУ не подтвердил стирание: ${result.error ?? "нет ответа"}`);
+    }
+
+    const bytes = payloadBytes(result);
+    if (bytes[0] === 0x7f) {
+      throw new Error(`ЭБУ отклонил стирание: ${nrcText(bytes[2])}`);
+    }
+
+    this.state.dtcs = { stored: [], pending: [], permanent: [], readAt: Date.now() };
+    this.emitState();
+    this.log("ok", "Коды неисправностей стёрты");
+  }
+
+  setFanIds(ids: { low?: string; high?: string }): void {
+    const validate = (value: string | undefined): string | undefined => {
+      if (!value) return undefined;
+      const clean = normalizeHex(value);
+      if (clean.length < 2 || clean.length > 8 || clean.length % 2 !== 0) {
+        throw new Error(`Некорректный ID «${value}»: нужно 1–4 байта в hex`);
+      }
+      return clean;
+    };
+    this.fanIds = { low: validate(ids.low), high: validate(ids.high) };
+    this.log(
+      "info",
+      `ID вентилятора: низкая ${this.fanIds.low ?? "из профиля"}, высокая ${this.fanIds.high ?? "из профиля"}`,
+    );
+  }
+
+  async startFan(speed: FanSpeed, seconds: number): Promise<void> {
+    const elm = this.requireElm();
+    if (!this.state.connected) throw new Error("Сначала подключитесь к автомобилю");
+    const profile = this.profile;
+    if (!profile) throw new Error("Профиль не выбран");
+
+    const duration = clamp(Math.round(seconds), 5, 120);
+    const rpm = this.state.live.rpm;
+    if (rpm !== undefined && rpm > 300) {
+      throw new Error(
+        "Двигатель работает. Тест вентилятора проводится только при включённом зажигании и заглушённом двигателе.",
+      );
+    }
+
+    const voltage = this.state.live.voltage ?? this.state.adapter?.voltage ?? null;
+    if (voltage !== null && voltage < 11) {
+      throw new Error(
+        `Напряжение ${voltage.toFixed(1)} В. Включите зажигание и зарядите АКБ — иначе тест небезопасен.`,
+      );
+    }
+
+    if (this.state.fan.speed) await this.stopFan("перезапуск");
+
+    const baseAction = speed === 1 ? profile.fan.low : profile.fan.high;
+    const action = this.withOverride(baseAction, speed);
+    const onCommand = this.onCommand(action);
+
+    this.suspendPolling = true;
+    let result: ElmResult;
+    try {
+      this.log("warn", `Запуск вентилятора, скорость ${speed}: ${onCommand}`);
+      result = await elm.command(onCommand, { timeoutMs: 6000 });
+    } finally {
+      this.suspendPolling = false;
+    }
+
+    const bytes = payloadBytes(result);
+    if (bytes[0] === 0x7f) {
+      throw new Error(
+        `ЭБУ отклонил команду (${onCommand}): ${nrcText(bytes[2])}. Проверьте ID в параметрах теста или профиль ЭБУ.`,
+      );
+    }
+    if (!result.ok) {
+      throw new Error(
+        `Нет подтверждения от ЭБУ (${onCommand}): ${result.error ?? "нет ответа"}`,
+      );
+    }
+
+    this.activeFanAction = action;
+    this.activeFanSpeed = speed;
+    this.fanRefreshFails = 0;
+    this.lastSecondsLeft = duration;
+    this.state.fan = {
+      speed,
+      until: Date.now() + duration * 1000,
+      total: duration,
+      secondsLeft: duration,
+      command: onCommand,
+      error: null,
+    };
+    this.emitState();
+    this.log("ok", `Вентилятор включён: скорость ${speed}, автостоп через ${duration} с`);
+
+    const refreshMs = "refreshMs" in action ? action.refreshMs : undefined;
+    if (refreshMs && refreshMs > 0) {
+      this.fanRefreshTimer = setInterval(() => {
+        void this.refreshFan();
+      }, refreshMs);
+    }
+
+    this.fanTimeout = setTimeout(() => {
+      void this.stopFan("таймер");
+    }, duration * 1000);
+
+    this.fanTicker = setInterval(() => this.fanTick(), 250);
+  }
+
+  private withOverride(action: FanAction, speed: FanSpeed): FanAction {
+    const override = speed === 1 ? this.fanIds.low : this.fanIds.high;
+    if (!override) return action;
+    if (action.type === "kwp-output" || action.type === "uds-routine") {
+      return { ...action, id: override };
+    }
+    return action;
+  }
+
+  private onCommand(action: FanAction): string {
+    switch (action.type) {
+      case "kwp-output": {
+        const cycles = clamp(Math.round(action.cycles), 1, 10);
+        return `30 ${normalizeHex(action.id)} 00 ${hexByte(cycles)}`;
+      }
+      case "uds-routine":
+        return `31 01 ${spacedHex(action.id)}`;
+      case "raw":
+        return action.on;
+    }
+  }
+
+  private offCommand(action: FanAction): string | null {
+    switch (action.type) {
+      case "kwp-output":
+        // Официальной «стоп»-команды у 30 нет; 0 циклов останавливает тест
+        // на поддерживающих это ЭБУ, иначе выход отключится сам по таймауту.
+        return `30 ${normalizeHex(action.id)} 00 00`;
+      case "uds-routine":
+        return `31 02 ${spacedHex(action.id)}`;
+      case "raw":
+        return action.off ?? null;
+    }
+  }
+
+  private async refreshFan(): Promise<void> {
+    const action = this.activeFanAction;
+    const elm = this.elm;
+    if (!action || !elm?.isOpen || !this.state.fan.speed) return;
+    const command = this.onCommand(action);
+    try {
+      const result = await elm.command(command, { timeoutMs: 3500, quiet: true });
+      const bytes = payloadBytes(result);
+      if (!result.ok || bytes[0] === 0x7f) {
+        this.fanRefreshFails++;
+        this.log("warn", `Повтор команды вентилятора не принят (${this.fanRefreshFails}/3)`);
+        if (this.fanRefreshFails >= 3) {
+          await this.stopFan("ЭБУ перестал подтверждать команду");
+        }
+      } else {
+        this.fanRefreshFails = 0;
+      }
+    } catch (error) {
+      this.fanRefreshFails++;
+      this.log(
+        "warn",
+        `Ошибка повтора команды вентилятора: ${error instanceof Error ? error.message : String(error)}`,
+      );
+      if (this.fanRefreshFails >= 3) await this.stopFan("потеря связи");
+    }
+  }
+
+  private fanTick(): void {
+    if (!this.state.fan.until) return;
+    const left = Math.max(0, Math.ceil((this.state.fan.until - Date.now()) / 1000));
+    if (left !== this.lastSecondsLeft) {
+      this.lastSecondsLeft = left;
+      this.state.fan.secondsLeft = left;
+      this.emitState();
+    }
+
+    if (left <= 0) {
+      void this.stopFan("таймер");
+      return;
+    }
+
+    const rpm = this.state.live.rpm;
+    if (rpm !== undefined && rpm > 500) {
+      void this.stopFan("двигатель запущен");
+      return;
+    }
+    const coolant = this.state.live.coolant;
+    if (coolant !== undefined && coolant > 105) {
+      void this.stopFan("перегрев");
+      return;
+    }
+    const voltage = this.state.live.voltage;
+    if (voltage !== undefined && voltage < 10.5) {
+      void this.stopFan("низкое напряжение");
+    }
+  }
+
+  async stopFan(reason = "вручную"): Promise<void> {
+    if (this.stoppingFan) return;
+    this.stoppingFan = true;
+    try {
+      const speed = this.state.fan.speed;
+      const action = this.activeFanAction;
+      this.clearFanTimers();
+      this.activeFanAction = null;
+      this.activeFanSpeed = null;
+
+      if (!speed) return;
+
+      this.state.fan = {
+        speed: 0,
+        until: null,
+        total: 0,
+        secondsLeft: 0,
+        command: null,
+        error: null,
+      };
+      this.emitState();
+
+      if (action && this.elm?.isOpen) {
+        const off = this.offCommand(action);
+        if (off) {
+          try {
+            const result = await this.elm.command(off, { timeoutMs: 3000 });
+            if (!result.ok) {
+              this.log("warn", `Команда остановки «${off}»: ${result.error ?? "нет ответа"}`);
+            }
+          } catch (error) {
+            this.log(
+              "warn",
+              `Команда остановки не отправлена: ${error instanceof Error ? error.message : String(error)}`,
+            );
+          }
+        }
+      }
+
+      this.log("info", `Тест вентилятора остановлен: ${reason}`);
+    } finally {
+      this.stoppingFan = false;
+    }
+  }
+
+  private clearFanTimers(): void {
+    if (this.fanRefreshTimer) clearInterval(this.fanRefreshTimer);
+    if (this.fanTimeout) clearTimeout(this.fanTimeout);
+    if (this.fanTicker) clearInterval(this.fanTicker);
+    this.fanRefreshTimer = null;
+    this.fanTimeout = null;
+    this.fanTicker = null;
+  }
+
+  private startPolling(): void {
+    this.stopPolling();
+
+    const tick = async (): Promise<void> => {
+      if (!this.elm?.isOpen || !this.state.connected) return;
+      if (this.pollInFlight || this.suspendPolling || this.state.scanning) {
+        this.pollTimer = setTimeout(() => void tick(), 250);
+        return;
+      }
+
+      this.pollInFlight = true;
+      try {
+        for (const definition of PID_DEFINITIONS) {
+          if (!this.elm?.isOpen || this.suspendPolling || !this.state.connected) break;
+          const result = await this.elm.command(`01 ${definition.pid}`, {
+            timeoutMs: 2600,
+            quiet: true,
+          });
+          if (!result.ok) continue;
+          const bytes = payloadBytes(result);
+          const index = findResponse(bytes, 0x41, parseInt(definition.pid, 16));
+          if (index < 0) continue;
+          const value = definition.decode(bytes.slice(index + 2));
+          if (value !== undefined && Number.isFinite(value)) {
+            this.state.live[definition.key] = round(value, 2);
+          }
+        }
+        this.emitState();
+      } catch (error) {
+        this.log(
+          "warn",
+          `Опрос параметров: ${error instanceof Error ? error.message : String(error)}`,
+        );
+      } finally {
+        this.pollInFlight = false;
+      }
+
+      if (this.state.connected) {
+        this.pollTimer = setTimeout(() => void tick(), 350);
+      }
+    };
+
+    this.pollTimer = setTimeout(() => void tick(), 50);
+  }
+
+  private stopPolling(): void {
+    if (this.pollTimer) clearTimeout(this.pollTimer);
+    this.pollTimer = null;
+  }
+
+  async raw(command: string): Promise<ElmResult> {
+    const elm = this.requireElm();
+    const clean = command.trim();
+    if (!clean) throw new Error("Пустая команда");
+    return elm.command(clean, { timeoutMs: 8000 });
+  }
+
+  async scanAddresses(): Promise<{ address: string; name: string; answered: boolean }[]> {
+    const elm = this.requireElm();
+    const profile = this.profile;
+    if (!profile) throw new Error("Профиль не выбран");
+    const header = normalizeHex(profile.header ?? "");
+    if (header.length < 6) {
+      throw new Error("Поиск ЭБУ доступен только для K-line профилей");
+    }
+
+    const source = header.slice(4, 6);
+    const candidates = [
+      { address: "10", name: "Injection (0x10)" },
+      { address: "7A", name: "Injection Sirius (0x7A)" },
+      { address: "26", name: "BMT / кузов (0x26)" },
+      { address: "01", name: "ABS (0x01)" },
+      { address: "2C", name: "Airbag (0x2C)" },
+      { address: "14", name: "Airbag / кузов (0x14)" },
+      { address: "28", name: "Кузов (0x28)" },
+    ];
+
+    this.state.scanning = true;
+    this.emitState();
+    const found: { address: string; name: string; answered: boolean }[] = [];
+    try {
+      for (const candidate of candidates) {
+        await elm.command(`ATSH 81 ${candidate.address} ${source}`, { timeoutMs: 2000 });
+        const result = await elm.command(profile.probe ?? "3E 00", {
+          timeoutMs: 1500,
+          quiet: true,
+        });
+        found.push({ ...candidate, answered: result.ok });
+        this.log(
+          result.ok ? "ok" : "info",
+          `Адрес ${candidate.address} (${candidate.name}): ${result.ok ? "отвечает" : "нет ответа"}`,
+        );
+      }
+    } finally {
+      await elm.command(`ATSH ${spacedHex(header)}`, { timeoutMs: 2000 });
+      this.state.scanning = false;
+      this.emitState();
+    }
+
+    return found;
+  }
+
+  async refreshIdentity(): Promise<void> {
+    const elm = this.requireElm();
+    const vin = await this.readVin(elm);
+    if (vin) {
+      this.state.vin = vin;
+      this.emitState();
+    }
+    await this.readDtcs();
+  }
+}
+
+function findResponse(bytes: number[], service: number, pid: number): number {
+  for (let i = 0; i + 1 < bytes.length; i++) {
+    if (bytes[i] === service && bytes[i + 1] === pid) return i;
+  }
+  return -1;
+}
+
+function nrcText(code: number | undefined): string {
+  if (code === undefined) return "неизвестная ошибка";
+  const text = NRC[code];
+  return text ? `${text} (0x${hexByte(code)})` : `код 0x${hexByte(code)}`;
+}

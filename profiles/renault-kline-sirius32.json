@@ -1,0 +1,23 @@
+{
+  "id": "renault-kline-sirius32",
+  "name": "K-line · Sirius 32",
+  "vehicle": "Renault Clio II / Kangoo / Logan I (ранние)",
+  "ecu": "Siemens Sirius 32, K-line",
+  "description": "Проверенный профиль для ЭБУ Sirius 32. Тест вентилятора: 30 9F (низкая) и 30 A0 (высокая), инициализация K-line 5 baud.",
+  "protocol": "4",
+  "protocolCandidates": ["4", "5", "0"],
+  "header": "817AF1",
+  "session": ["10 A0"],
+  "probe": "3E 00",
+  "testerPresent": "3E 00",
+  "fan": {
+    "low": { "type": "kwp-output", "id": "9F", "cycles": 10, "refreshMs": 4000 },
+    "high": { "type": "kwp-output", "id": "A0", "cycles": 10, "refreshMs": 4000 }
+  },
+  "verified": true,
+  "notes": [
+    "Команды теста вентилятора подтверждены на Clio II: 30 9F 00 <циклы> — низкая скорость, 30 A0 00 <циклы> — высокая.",
+    "Один цикл длится примерно 0,5 с; приложение повторяет команду, пока тест активен.",
+    "Адрес ЭБУ 0x7A. На части автомобилей используется 0x10 — поможет кнопка «Поиск ЭБУ»."
+  ]
+}
