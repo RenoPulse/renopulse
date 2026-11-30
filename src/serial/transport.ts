@@ -1,5 +1,9 @@
-import { SerialPort } from "serialport";
+import { SerialPort } from "serialport-rs";
 import type { PortInfo } from "../types";
+
+/** Драйвер USB-UART может не сразу отпускать COM-порт после предыдущего открытия. */
+const OPEN_RETRIES = 3;
+const OPEN_RETRY_DELAY_MS = 200;
 
 export interface Transport {
   readonly kind: "serial" | "simulator";
@@ -41,31 +45,39 @@ export class SerialTransport implements Transport {
 
   async open(): Promise<void> {
     if (this.port) throw new Error("Порт уже открыт");
-    const port = new SerialPort({
-      path: this.path,
-      baudRate: this.baudRate,
-      dataBits: 8,
-      stopBits: 1,
-      parity: "none",
-      autoOpen: false,
-      hupcl: false,
-    });
 
-    await new Promise<void>((resolve, reject) => {
-      port.open((error) => (error ? reject(error) : resolve()));
-    });
+    for (let attempt = 0; attempt <= OPEN_RETRIES; attempt++) {
+      const port = new SerialPort({
+        path: this.path,
+        baudRate: this.baudRate,
+        dataBits: 8,
+        stopBits: 1,
+        parity: "none",
+        autoOpen: false,
+        hupcl: false,
+      });
 
-    port.on("data", (buffer: Buffer) => {
-      this.dataHandler?.(buffer.toString("latin1"));
-    });
-    port.on("error", (error: Error) => {
-      this.closeHandler?.(error);
-    });
-    port.on("close", () => {
-      if (!this.closing) this.closeHandler?.(new Error("Порт закрыт"));
-    });
+      try {
+        await port.openAsync();
+      } catch (error) {
+        if (attempt === OPEN_RETRIES || !isPermissionDenied(error)) throw error;
+        await new Promise((resolve) => setTimeout(resolve, OPEN_RETRY_DELAY_MS));
+        continue;
+      }
 
-    this.port = port;
+      port.on("data", (buffer: Buffer) => {
+        this.dataHandler?.(buffer.toString("latin1"));
+      });
+      port.on("error", (error: Error) => {
+        this.closeHandler?.(error);
+      });
+      port.on("close", () => {
+        if (!this.closing) this.closeHandler?.(new Error("Порт закрыт"));
+      });
+
+      this.port = port;
+      return;
+    }
   }
 
   async close(): Promise<void> {
@@ -73,23 +85,22 @@ export class SerialTransport implements Transport {
     this.port = null;
     if (!port) return;
     this.closing = true;
-    await new Promise<void>((resolve) => {
-      if (!port.isOpen) {
-        resolve();
-        return;
-      }
-      port.close(() => resolve());
-    });
-    this.closing = false;
+    try {
+      if (port.isOpen) await port.closeAsync();
+    } finally {
+      this.closing = false;
+    }
   }
 
   async write(text: string): Promise<void> {
     const port = this.port;
     if (!port?.isOpen) throw new Error("Порт не открыт");
-    await new Promise<void>((resolve, reject) => {
-      port.write(text, (error) => (error ? reject(error) : resolve()));
-    });
+    await port.writeAsync(text);
   }
+}
+
+function isPermissionDenied(error: unknown): boolean {
+  return error instanceof Error && "code" in error && error.code === "ERR_SERIALPORT_PERMISSION_DENIED";
 }
 
 const ADAPTER_HINT = /vlinker|v-linker|ftdi|silicon labs|cp210|ch340|ch910|usb[- ]?serial|obd/i;

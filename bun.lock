@@ -4,7 +4,7 @@
   "workspaces": {
     "": {
       "dependencies": {
-        "serialport": "^13.0.0",
+        "serialport-rs": "^1.2.0",
       },
       "devDependencies": {
         "@types/bun": "^1.4.5",
@@ -13,33 +13,49 @@
     },
   },
   "packages": {
-    "@serialport/binding-mock": ["@serialport/binding-mock@10.2.2", "", { "dependencies": { "@serialport/bindings-interface": "^1.2.1", "debug": "^4.3.3" } }, "sha512-HAFzGhk9OuFMpuor7aT5G1ChPgn5qSsklTFOTUX72Rl6p0xwcSVsRtG/xaGp6bxpN7fI9D/S8THLBWbBgS6ldw=="],
+    "@serialport-rs/android-arm": ["@serialport-rs/android-arm@1.2.0", "", { "os": "android", "cpu": "arm" }, "sha512-pefbBSRVX59Sqm65RKKuSCSOLTJHweUf+fijswWZ+C/lQAIM54XnzygL/py9pHO27JhJ/3f0871VLItkgzhClg=="],
 
-    "@serialport/bindings-cpp": ["@serialport/bindings-cpp@13.0.0", "", { "dependencies": { "@serialport/bindings-interface": "1.2.2", "@serialport/parser-readline": "12.0.0", "debug": "4.4.0", "node-addon-api": "8.3.0", "node-gyp-build": "4.8.4" }, "hasInstallScript": true }, "sha512-r25o4Bk/vaO1LyUfY/ulR6hCg/aWiN6Wo2ljVlb4Pj5bqWGcSRC4Vse4a9AcapuAu/FeBzHCbKMvRQeCuKjzIQ=="],
+    "@serialport-rs/android-arm64": ["@serialport-rs/android-arm64@1.2.0", "", { "os": "android", "cpu": "arm64" }, "sha512-4gfElWheyFpLqSund8aHXPSqwF2boi/ggyXrdWrRDBjPcyKR9Xax/V/zGSyCgnBNaMC1ydnGsaZiDyZjKta2cA=="],
 
-    "@serialport/bindings-interface": ["@serialport/bindings-interface@1.2.2", "", {}, "sha512-CJaUd5bLvtM9c5dmO9rPBHPXTa9R2UwpkJ0wdh9JCYcbrPWsKz+ErvR0hBLeo7NPeiFdjFO4sonRljiw4d2XiA=="],
+    "@serialport-rs/android-ia32": ["@serialport-rs/android-ia32@1.2.0", "", { "os": "android", "cpu": "ia32" }, "sha512-bwvwgYdsVKXSxFNuV4Mh/oTjMZVBb1gf1hEjlj0wpfbIzgaz5qF2AL5UPE8wH+5KrWntXyOYzZBIqyFarU6iXg=="],
 
-    "@serialport/parser-byte-length": ["@serialport/parser-byte-length@13.0.0", "", {}, "sha512-32yvqeTAqJzAEtX5zCrN1Mej56GJ5h/cVFsCDPbF9S1ZSC9FWjOqNAgtByseHfFTSTs/4ZBQZZcZBpolt8sUng=="],
+    "@serialport-rs/android-x64": ["@serialport-rs/android-x64@1.2.0", "", { "os": "android", "cpu": "x64" }, "sha512-CDr6G5GsSWsVH0QfzjySY9WJ6W7czgWWE1Q5Q1qd90eOWTW6sgoPxUcvkF4XsqYJbpgYov90Rfn+hPrU1n9sxQ=="],
 
-    "@serialport/parser-cctalk": ["@serialport/parser-cctalk@13.0.0", "", {}, "sha512-RErAe57g9gvnlieVYGIn1xymb1bzNXb2QtUQd14FpmbQQYlcrmuRnJwKa1BgTCujoCkhtaTtgHlbBWOxm8U2uA=="],
+    "@serialport-rs/darwin-arm64": ["@serialport-rs/darwin-arm64@1.2.0", "", { "os": "darwin", "cpu": "arm64" }, "sha512-sSNOkptsvF5+EP3N3dzPCWSbENwepcBlYGC+MzEvNhNF1lmKVOc+diJNvyIjhjHSSsDdVsmYZlzw0akD8XX+5A=="],
 
-    "@serialport/parser-delimiter": ["@serialport/parser-delimiter@13.0.0", "", {}, "sha512-Qqyb0FX1avs3XabQqNaZSivyVbl/yl0jywImp7ePvfZKLwx7jBZjvL+Hawt9wIG6tfq6zbFM24vzCCK7REMUig=="],
+    "@serialport-rs/darwin-x64": ["@serialport-rs/darwin-x64@1.2.0", "", { "os": "darwin", "cpu": "x64" }, "sha512-vUtUs1N5hADqfMKHWwJA2o9uBxvvXIlVDU/oKNm2XAmtPaCkfFYpr2ec86VoNOqe2VKb/ehwmfLdPW/pgcR/hA=="],
 
-    "@serialport/parser-inter-byte-timeout": ["@serialport/parser-inter-byte-timeout@13.0.0", "", {}, "sha512-a0w0WecTW7bD2YHWrpTz1uyiWA2fDNym0kjmPeNSwZ2XCP+JbirZt31l43m2ey6qXItTYVuQBthm75sPVeHnGA=="],
+    "@serialport-rs/freebsd-x64": ["@serialport-rs/freebsd-x64@1.2.0", "", { "os": "freebsd", "cpu": "x64" }, "sha512-EM6fPL8+Fq21yEV9KnMPNEvMc6gwVXuo2eauOQXe+tYv5hyOpUC0fv8f0/x/8oP8gk0+nQgskz3Z3Dm/YGYGNA=="],
 
-    "@serialport/parser-packet-length": ["@serialport/parser-packet-length@13.0.0", "", {}, "sha512-60ZDDIqYRi0Xs2SPZUo4Jr5LLIjtb+rvzPKMJCohrO6tAqSDponcNpcB1O4W21mKTxYjqInSz+eMrtk0LLfZIg=="],
+    "@serialport-rs/linux-arm-gnu": ["@serialport-rs/linux-arm-gnu@1.2.0", "", { "os": "linux", "cpu": "arm", "libc": "glibc" }, "sha512-kG00iAKdPMlTNSJ0JC/I8tTo/vz8+SCYBiA30Ogvl0XZxw23TVc7lnH+P2E33hCHQ1gHlBobJeSkhat2vcYrBA=="],
 
-    "@serialport/parser-readline": ["@serialport/parser-readline@13.0.0", "", { "dependencies": { "@serialport/parser-delimiter": "13.0.0" } }, "sha512-dov3zYoyf0dt1Sudd1q42VVYQ4WlliF0MYvAMA3MOyiU1IeG4hl0J6buBA2w4gl3DOCC05tGgLDN/3yIL81gsA=="],
+    "@serialport-rs/linux-arm-musl": ["@serialport-rs/linux-arm-musl@1.2.0", "", { "os": "linux", "cpu": "arm", "libc": "musl" }, "sha512-3GaKqov9xNPLzI/fAX5SN8UpXBAlxgc/6qaAw91pBjkNtsAz7YvVDv46C1eTAgG2RhFYWe07GIdnBZlDhBD7bw=="],
 
-    "@serialport/parser-ready": ["@serialport/parser-ready@13.0.0", "", {}, "sha512-JNUQA+y2Rfs4bU+cGYNqOPnNMAcayhhW+XJZihSLQXOHcZsFnOa2F9YtMg9VXRWIcnHldHYtisp62Etjlw24bw=="],
+    "@serialport-rs/linux-arm64-gnu": ["@serialport-rs/linux-arm64-gnu@1.2.0", "", { "os": "linux", "cpu": "arm64", "libc": "glibc" }, "sha512-8fFGEt3VhujfjNW+CC7DpYe0pLju6xNhedIqzZW/CaNfJJ9f9h3RfpOiKiWWTW/cLrBxKoqUHnAr6gwdE/6phA=="],
 
-    "@serialport/parser-regex": ["@serialport/parser-regex@13.0.0", "", {}, "sha512-m7HpIf56G5XcuDdA3DB34Z0pJiwxNRakThEHjSa4mG05OnWYv0IG8l2oUyYfuGMowQWaVnQ+8r+brlPxGVH+eA=="],
+    "@serialport-rs/linux-arm64-musl": ["@serialport-rs/linux-arm64-musl@1.2.0", "", { "os": "linux", "cpu": "arm64", "libc": "musl" }, "sha512-kG1gfPqvrfSl+TxH/GqSKKDLaIPyB0udDU0cElR9OZzLBoOZfmMXPplU09+26aY6UOJ8Ozk4k/pPaSYBHOQCEQ=="],
 
-    "@serialport/parser-slip-encoder": ["@serialport/parser-slip-encoder@13.0.0", "", {}, "sha512-fUHZEExm6izJ7rg0A1yjXwu4sOzeBkPAjDZPfb+XQoqgtKAk+s+HfICiYn7N2QU9gyaeCO8VKgWwi+b/DowYOg=="],
+    "@serialport-rs/linux-ia32-gnu": ["@serialport-rs/linux-ia32-gnu@1.2.0", "", { "os": "linux", "cpu": "ia32", "libc": "glibc" }, "sha512-kifoCpDd/0bHVGWDejkXw5fn4xE5D8p3nksKWpztPCl3/+egeFTF5uLg2to6BTnsoUgvSeUVGVzMknkv255agA=="],
 
-    "@serialport/parser-spacepacket": ["@serialport/parser-spacepacket@13.0.0", "", {}, "sha512-DoXJ3mFYmyD8X/8931agJvrBPxqTaYDsPoly9/cwQSeh/q4EjQND9ySXBxpWz5WcpyCU4jOuusqCSAPsbB30Eg=="],
+    "@serialport-rs/linux-ia32-musl": ["@serialport-rs/linux-ia32-musl@1.2.0", "", { "os": "linux", "cpu": "ia32", "libc": "musl" }, "sha512-dp5aLYjAAoZZQuUDvrIcPzDEIHPBhD7Wxl7uJUCQwxJth5u0OId3o5OVCRv6evpfiFCc+ek8grJ9I5On21YV8A=="],
 
-    "@serialport/stream": ["@serialport/stream@13.0.0", "", { "dependencies": { "@serialport/bindings-interface": "1.2.2", "debug": "4.4.0" } }, "sha512-F7xLJKsjGo2WuEWMSEO1SimRcOA+WtWICsY13r0ahx8s2SecPQH06338g28OT7cW7uRXI7oEQAk62qh5gHJW3g=="],
+    "@serialport-rs/linux-ppc64-gnu": ["@serialport-rs/linux-ppc64-gnu@1.2.0", "", { "os": "linux", "cpu": "ppc64", "libc": "glibc" }, "sha512-BjbY1+qEPmKUj3Uh2LHLwR2dunXlskQQpX+ytmSU+yAy6YLLeef5fDr110a4mvLZHDcjUvnyNpb3LpvMyip7tQ=="],
+
+    "@serialport-rs/linux-riscv64-gnu": ["@serialport-rs/linux-riscv64-gnu@1.2.0", "", { "os": "linux", "cpu": "none", "libc": "glibc" }, "sha512-Y/yudGo/YP2CzCt1UykkRXGyXRDThc6/Iqxvwu92s6qsHwxBBPR0BMu9ljuzFXzzo/XuIetRrr4z6bWRALTA6A=="],
+
+    "@serialport-rs/linux-s390x-gnu": ["@serialport-rs/linux-s390x-gnu@1.2.0", "", { "os": "linux", "cpu": "s390x", "libc": "glibc" }, "sha512-Y58Pv3jAhFE0WU5XAu6Uw6tq4ra67K/VV0SaZEgE+qY8yCiiJruLqg1dzOpnSh1nDGz+ZjVsAHVgLCjzGnK/vQ=="],
+
+    "@serialport-rs/linux-x64-gnu": ["@serialport-rs/linux-x64-gnu@1.2.0", "", { "os": "linux", "cpu": "x64", "libc": "glibc" }, "sha512-MVHmGqLjB/vK6vzzkpUmQCHA1v8Y7u7zhRJZhBbqmbVOB6qu/HyRwICHvpCy43EA8OtgatsPt45cw0WAA4iBBw=="],
+
+    "@serialport-rs/linux-x64-musl": ["@serialport-rs/linux-x64-musl@1.2.0", "", { "os": "linux", "cpu": "x64", "libc": "musl" }, "sha512-3n5loUfZF2owJxkciuipg+ySyLQLk4MtHfYs7EFNBxC3LIPlMeX0mTP6m2KhY9pgEKXlbvWmp+1jkjoLB+m6Rw=="],
+
+    "@serialport-rs/sunos-x64": ["@serialport-rs/sunos-x64@1.2.0", "", { "os": "sunos", "cpu": "x64" }, "sha512-R12f5n2z1J9pyDdyBMZCvonmLQlbCQ2Sn15+LZTvfgUMqOswOp1HR4251Px57/zg3LXsZMSxsfjRi4zemVftOg=="],
+
+    "@serialport-rs/win32-arm64": ["@serialport-rs/win32-arm64@1.2.0", "", { "os": "win32", "cpu": "arm64" }, "sha512-kLkVxdSey926p99nE8ygDzizhZ7uYh55FR2vQ0ASNrSE0j8LoZOz42mwl5JX1HPr0vpkxBde0a58uxcHBwf5iQ=="],
+
+    "@serialport-rs/win32-ia32": ["@serialport-rs/win32-ia32@1.2.0", "", { "os": "win32", "cpu": "ia32" }, "sha512-Tl5iSHok4HE5LncyuFYbdUp/W4/YfOQWvRuhfUGAiWhE8NliJoClORrJLytrybNXSQWZ75g/GcLtM3ero7Ih7g=="],
+
+    "@serialport-rs/win32-x64": ["@serialport-rs/win32-x64@1.2.0", "", { "os": "win32", "cpu": "x64" }, "sha512-SR8qYxA2qsW65+dG/THRm7aaZtLeqsd4hPne9HwqVu3PJpdLT6oNEuuskIWKbKWYBI77yJVQU4J2TXP0qxGLTg=="],
 
     "@types/bun": ["@types/bun@1.4.5", "", { "dependencies": { "bun-types": "1.4.5" } }, "sha512-DpgwNI9z0L1S0gtb45QLCWgwCUcMLnsHYMJHQvpNj7erGiCGBvpggltAIeARrtobNMKMuy0UP7i56tKKgwFs/Q=="],
 
@@ -87,22 +103,10 @@
 
     "bun-types": ["bun-types@1.4.5", "", { "dependencies": { "@types/node": "*", "undici-types": "*" } }, "sha512-ECHn+9dhL3wv0G6u0+7dQvrnaimXiRDxxerYBmhTaLyJEEuvTPWk2Fye3XIf5Y++JIIiHKfQw4Z7V5D8KuiXbg=="],
 
-    "debug": ["debug@4.4.0", "", { "dependencies": { "ms": "^2.1.3" }, "peerDependencies": { "supports-color": "*" }, "optionalPeers": ["supports-color"] }, "sha512-6WTZ/IxCY/T6BALoZHaE4ctp9xm+Z5kY/pzYaCHRFeyVhojxlrm+46y68HA6hr0TcwEssoxNiDEUJQjfPZ/RYA=="],
-
-    "ms": ["ms@2.1.3", "", {}, "sha512-6FlzubTLZG3J2a/NVCAleEhjzq5oxgHyaCU9yYXvcLsvoVaHJq/s5xXI6/XXP6tz7R9xAOtHnSO/tXtF3WRTlA=="],
-
-    "node-addon-api": ["node-addon-api@8.3.0", "", {}, "sha512-8VOpLHFrOQlAH+qA0ZzuGRlALRA6/LVh8QJldbrC4DY0hXoMP0l4Acq8TzFC018HztWiRqyCEj2aTWY2UvnJUg=="],
-
-    "node-gyp-build": ["node-gyp-build@4.8.4", "", { "bin": { "node-gyp-build": "bin.js", "node-gyp-build-optional": "optional.js", "node-gyp-build-test": "build-test.js" } }, "sha512-LA4ZjwlnUblHVgq0oBF3Jl/6h/Nvs5fzBLwdEF4nuxnFdsfajde4WfxtJr3CaiH+F6ewcIB/q4jQ4UzPyid+CQ=="],
-
-    "serialport": ["serialport@13.0.0", "", { "dependencies": { "@serialport/binding-mock": "10.2.2", "@serialport/bindings-cpp": "13.0.0", "@serialport/parser-byte-length": "13.0.0", "@serialport/parser-cctalk": "13.0.0", "@serialport/parser-delimiter": "13.0.0", "@serialport/parser-inter-byte-timeout": "13.0.0", "@serialport/parser-packet-length": "13.0.0", "@serialport/parser-readline": "13.0.0", "@serialport/parser-ready": "13.0.0", "@serialport/parser-regex": "13.0.0", "@serialport/parser-slip-encoder": "13.0.0", "@serialport/parser-spacepacket": "13.0.0", "@serialport/stream": "13.0.0", "debug": "4.4.0" } }, "sha512-PHpnTd8isMGPfFTZNCzOZp9m4mAJSNWle9Jxu6BPTcWq7YXl5qN7tp8Sgn0h+WIGcD6JFz5QDgixC2s4VW7vzg=="],
+    "serialport-rs": ["serialport-rs@1.2.0", "", { "optionalDependencies": { "@serialport-rs/android-arm": "1.2.0", "@serialport-rs/android-arm64": "1.2.0", "@serialport-rs/android-ia32": "1.2.0", "@serialport-rs/android-x64": "1.2.0", "@serialport-rs/darwin-arm64": "1.2.0", "@serialport-rs/darwin-x64": "1.2.0", "@serialport-rs/freebsd-x64": "1.2.0", "@serialport-rs/linux-arm-gnu": "1.2.0", "@serialport-rs/linux-arm-musl": "1.2.0", "@serialport-rs/linux-arm64-gnu": "1.2.0", "@serialport-rs/linux-arm64-musl": "1.2.0", "@serialport-rs/linux-ia32-gnu": "1.2.0", "@serialport-rs/linux-ia32-musl": "1.2.0", "@serialport-rs/linux-ppc64-gnu": "1.2.0", "@serialport-rs/linux-riscv64-gnu": "1.2.0", "@serialport-rs/linux-s390x-gnu": "1.2.0", "@serialport-rs/linux-x64-gnu": "1.2.0", "@serialport-rs/linux-x64-musl": "1.2.0", "@serialport-rs/sunos-x64": "1.2.0", "@serialport-rs/win32-arm64": "1.2.0", "@serialport-rs/win32-ia32": "1.2.0", "@serialport-rs/win32-x64": "1.2.0" } }, "sha512-RdT5+/V335YYQ/sLg5P8UJbTYOrssvpJV7xgI6hZtitdbm7oJCHxzV5ihJL/tc+qOzUmZNfzf8CuwMaq2zOH+g=="],
 
     "typescript": ["typescript@7.0.2", "", { "optionalDependencies": { "@typescript/typescript-aix-ppc64": "7.0.2", "@typescript/typescript-darwin-arm64": "7.0.2", "@typescript/typescript-darwin-x64": "7.0.2", "@typescript/typescript-freebsd-arm64": "7.0.2", "@typescript/typescript-freebsd-x64": "7.0.2", "@typescript/typescript-linux-arm": "7.0.2", "@typescript/typescript-linux-arm64": "7.0.2", "@typescript/typescript-linux-loong64": "7.0.2", "@typescript/typescript-linux-mips64el": "7.0.2", "@typescript/typescript-linux-ppc64": "7.0.2", "@typescript/typescript-linux-riscv64": "7.0.2", "@typescript/typescript-linux-s390x": "7.0.2", "@typescript/typescript-linux-x64": "7.0.2", "@typescript/typescript-netbsd-arm64": "7.0.2", "@typescript/typescript-netbsd-x64": "7.0.2", "@typescript/typescript-openbsd-arm64": "7.0.2", "@typescript/typescript-openbsd-x64": "7.0.2", "@typescript/typescript-sunos-x64": "7.0.2", "@typescript/typescript-win32-arm64": "7.0.2", "@typescript/typescript-win32-x64": "7.0.2" }, "bin": { "tsc": "bin/tsc" } }, "sha512-8FYau96o3NKOhbjKi/qNvG/W5jhzxkbdm5sj9AbZ/5T5sWqn3hJgLfGx27sRKZWTvyzCP8dLRBTf5tBTSRVUNA=="],
 
     "undici-types": ["undici-types@8.9.0", "", {}, "sha512-KTDyRTYX8sWmKXAikPHHSyc63CRPETMctyjKFupcC6OBLXT3xsN0e9aF7m+mIXutFWpUXuedtowG7iLOzp0kQg=="],
-
-    "@serialport/bindings-cpp/@serialport/parser-readline": ["@serialport/parser-readline@12.0.0", "", { "dependencies": { "@serialport/parser-delimiter": "12.0.0" } }, "sha512-O7cywCWC8PiOMvo/gglEBfAkLjp/SENEML46BXDykfKP5mTPM46XMaX1L0waWU6DXJpBgjaL7+yX6VriVPbN4w=="],
-
-    "@serialport/bindings-cpp/@serialport/parser-readline/@serialport/parser-delimiter": ["@serialport/parser-delimiter@12.0.0", "", {}, "sha512-gu26tVt5lQoybhorLTPsH2j2LnX3AOP2x/34+DUSTNaUTzu2fBXw+isVjQJpUBFWu6aeQRZw5bJol5X9Gxjblw=="],
   }
 }
