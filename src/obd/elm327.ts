@@ -333,13 +333,13 @@ export async function configureProtocolForProfile(
   const header = normalizeHex(profile.header ?? "");
   const targetAddress = header.length === 6 ? header.slice(2, 4) : null;
 
-  if (iso9141 || protocol === "4") {
-    await optionalElmCommand(elm, `ATIIA ${targetAddress ?? "33"}`);
-  }
-
   if (iso9141) {
+    await optionalElmCommand(elm, "ATIIA 33");
     await optionalElmCommand(elm, "ATWM 68 6A F1 01 00");
   } else if (kwp2000) {
+    if (protocol === "4") {
+      await optionalElmCommand(elm, `ATIIA ${targetAddress ?? "33"}`);
+    }
     const wakeup = targetAddress
       ? `${spacedHex(header)} 3E`
       : "C1 33 F1 3E";

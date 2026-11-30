@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import loganProfile from "../../profiles/logan-1-ems3132.json";
 import type { Transport } from "../serial/transport";
 import type { EcuProfile } from "../types";
-import { Elm327Client } from "./elm327";
+import { configureProtocolForProfile, Elm327Client } from "./elm327";
 
 function fakeTransport(
   responder: (command: string, emit: (chunk: string) => void) => void,
@@ -73,6 +73,25 @@ test("adapter identity timeout does not block ECU initialization", async () => {
   expect(info.protocolUsed).toBe("6");
   expect(info.protocolCode).toBe("6");
   expect(info.voltage).toBe(12.4);
+});
+
+test("ISO 9141 uses init address 33 with a custom message header", async () => {
+  const commands: string[] = [];
+  const { transport } = fakeTransport((command, respond) => {
+    commands.push(command);
+    respond("OK\r>");
+  });
+  const elm = new Elm327Client(transport);
+  const profile: EcuProfile = {
+    ...(loganProfile as EcuProfile),
+    protocol: "3",
+    header: "686AF1",
+  };
+
+  await configureProtocolForProfile(elm, profile, profile.protocol);
+
+  expect(commands).toContain("ATSH 68 6A F1");
+  expect(commands.filter((command) => command.startsWith("ATIIA "))).toEqual(["ATIIA 33"]);
 });
 
 test("Renault K-line fallback uses the ECU physical init and wakeup address", async () => {
