@@ -1,4 +1,4 @@
-import { Elm327Client, spacedHex, type ElmResult } from "./obd/elm327";
+import { configureProtocolForProfile, Elm327Client, type ElmResult } from "./obd/elm327";
 import { listSerialPorts, SerialTransport, type Transport } from "./serial/transport";
 import { SimulatedTransport } from "./sim/simulator";
 import type { EcuProfile, PortInfo } from "./types";
@@ -344,16 +344,7 @@ async function probeVehicleBus(
         continue;
       }
       await applyFormatting(elm);
-      if (protocol === "4" || protocol === "5") {
-        await elm.command("ATIB10", { timeoutMs: 1400, quiet: true });
-        await elm.command("ATAT0", { timeoutMs: 1400, quiet: true });
-        await elm.command("ATST FF", { timeoutMs: 1400, quiet: true });
-      } else {
-        await elm.command("ATAT1", { timeoutMs: 1400, quiet: true });
-      }
-      if (profile.header) {
-        await elm.command(`ATSH ${spacedHex(profile.header)}`, { timeoutMs: 1400, quiet: true });
-      }
+      await configureProtocolForProfile(elm, profile, protocol);
       const result = await elm.command(probe, { timeoutMs: 2400, quiet: true });
       if (result.ok) {
         return {

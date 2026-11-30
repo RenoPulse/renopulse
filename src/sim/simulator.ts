@@ -112,7 +112,7 @@ export class SimulatedTransport implements Transport {
     }
     if (at === "ATRTR" || at === "ATRST" || at === "ATPC") return this.emit(["OK"]);
     if (
-      /^AT(E0|E1|L0|L1|S0|S1|H0|H1|AT0|AT1|AT2|ST[0-9A-F]{2}|AL|CAF0|CAF1|CFC0|CFC1|TA|KW0|KW1|SW00|SW01|IIA[0-9A-F]{2}|CRA[0-9A-F]{3,8}|FCSH[0-9A-F]*|FCSD[0-9A-F]*|FCSM[0-9])$/.test(
+      /^AT(E0|E1|L0|L1|S0|S1|H0|H1|AT0|AT1|AT2|ST[0-9A-F]{2}|AL|CAF0|CAF1|CFC0|CFC1|TA|KW0|KW1|SW[0-9A-F]{2}|WM[0-9A-F]{2,12}|IIA[0-9A-F]{2}|CRA[0-9A-F]{3,8}|FCSH[0-9A-F]*|FCSD[0-9A-F]*|FCSM[0-9])$/.test(
         at,
       )
     ) {

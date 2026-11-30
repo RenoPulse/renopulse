@@ -39,6 +39,7 @@ const NRC: Record<number, string> = {
 };
 
 const BAUD_CANDIDATES = [38400, 115200, 9600];
+const KWP_DTC_READ_COMMANDS = ["18 00 FF 00", "18 02 FF 00", "18 00 FF FF"];
 const MAX_LOGS = 400;
 const MAX_RECORDING_SAMPLES = 20_000;
 const RECORDING_KEYS: (keyof LiveData)[] = [
@@ -529,13 +530,25 @@ export class VehicleSession {
     let result = await elm.command(service, { timeoutMs: 4000 });
 
     // На Renault K-line режим 03 часто недоступен — пробуем KWP2000 18.
-    if (!result.ok && service === "03") {
-      result = await elm.command("18 FF 00 FF", { timeoutMs: 4500 });
+    if (service === "03" && (!result.ok || negativeResponseCode(result, service) !== undefined)) {
+      for (const command of KWP_DTC_READ_COMMANDS) {
+        const candidate = await elm.command(command, { timeoutMs: 4500 });
+        result = candidate;
+        if (candidate.ok && negativeResponseCode(candidate, "18") === undefined) break;
+      }
     }
 
     if (!result.ok) {
       if (service !== "03") return [];
       this.log("warn", `Чтение DTC (${service}): ${result.error ?? "нет ответа"}`);
+      return [];
+    }
+
+    const rejection =
+      negativeResponseCode(result, service) ?? negativeResponseCode(result, "18");
+    if (rejection !== undefined) {
+      if (service !== "03") return [];
+      this.log("warn", `Чтение DTC отклонено ЭБУ: ${nrcText(rejection)}`);
       return [];
     }
 
@@ -547,11 +560,16 @@ export class VehicleSession {
     this.log("warn", "Стирание кодов неисправностей…");
 
     let result = await elm.command("04", { timeoutMs: 5000 });
-    if (!result.ok) {
+    if (!result.ok || negativeResponseCode(result, "04") !== undefined) {
       result = await elm.command("14 FF 00", { timeoutMs: 5000 });
     }
     if (!result.ok) {
       throw new Error(`ЭБУ не подтвердил стирание: ${result.error ?? "нет ответа"}`);
+    }
+
+    const rejection = negativeResponseCode(result, "04") ?? negativeResponseCode(result, "14");
+    if (rejection !== undefined) {
+      throw new Error(`ЭБУ отклонил стирание: ${nrcText(rejection)}`);
     }
 
     const bytes = payloadBytes(result);
@@ -1111,6 +1129,13 @@ export class VehicleSession {
     }
     await this.readDtcs();
   }
+}
+
+function negativeResponseCode(result: ElmResult, service: string): number | undefined {
+  const requestService = parseInt(service, 16);
+  const bytes = payloadBytes(result);
+  if (bytes[0] === 0x7f && bytes[1] === requestService) return bytes[2];
+  return undefined;
 }
 
 function findResponse(bytes: number[], service: number, pid: number): number {

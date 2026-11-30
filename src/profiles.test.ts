@@ -13,4 +13,18 @@ test("Ford Tourneo Connect profile is embedded as connection-only OBD profile", 
   expect(profile?.fan.low.type).toBe("none");
   expect(profile?.fan.high.type).toBe("none");
   expect(ford.vehicle).toContain("Tourneo Connect");
+  expect(ford.vehicle).toContain("EYPA");
+  expect(profile?.protocolCandidates?.[0]).toBe("6");
+});
+
+test("Renault Logan K7M profile uses EMS3132 physical KWP addressing", () => {
+  const profile = loadProfiles().find((item) => item.id === "logan-1-ems3132");
+
+  expect(profile).toBeDefined();
+  expect(profile?.vehicle).toContain("Logan");
+  expect(profile?.description).toContain("K7M");
+  expect(profile?.header).toBe("8110F1");
+  expect(profile?.protocolCandidates).toEqual(["5", "4", "0"]);
+  expect(profile?.fan.low).toMatchObject({ type: "kwp-output", id: "9F" });
+  expect(profile?.fan.high).toMatchObject({ type: "kwp-output", id: "A0" });
 });

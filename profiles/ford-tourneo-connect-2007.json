@@ -1,9 +1,9 @@
 {
   "id": "ford-tourneo-connect-2007",
-  "name": "Ford Tourneo Connect 2007 · OBD-II",
-  "vehicle": "Ford Tourneo Connect / Transit Connect I (2002–2013)",
-  "ecu": "PCM, стандартная диагностика OBD-II",
-  "description": "Профиль для проверки связи с Ford Tourneo Connect 2007. Сначала пробует CAN 11/500, затем K-line/ISO и J1850 PWM. Читает стандартные PID, VIN и DTC; специальные команды FORScan не используются.",
+  "name": "Ford Tourneo Connect 1.8 EYPA · OBD-II",
+  "vehicle": "Ford Tourneo Connect / Transit Connect I, 1.8 Duratec-DOHC / Zetec-E EYPA (2002–2013)",
+  "ecu": "PCM бензинового 1.8 EYPA, стандартная диагностика OBD-II",
+  "description": "Профиль для Ford Tourneo Connect 2007 с бензиновым 1.8 EYPA (Zetec/Duratec-DOHC). Сначала пробует CAN 11/500, затем K-line/ISO и J1850 PWM. Читает стандартные PID, VIN и DTC; специальные команды FORScan не используются.",
   "protocol": "6",
   "protocolCandidates": ["6", "5", "4", "3", "1", "0"],
   "probe": "01 00",

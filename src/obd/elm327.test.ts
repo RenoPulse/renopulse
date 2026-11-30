@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import loganProfile from "../../profiles/logan-1-ems3132.json";
 import type { Transport } from "../serial/transport";
 import type { EcuProfile } from "../types";
 import { Elm327Client } from "./elm327";
@@ -72,6 +73,35 @@ test("adapter identity timeout does not block ECU initialization", async () => {
   expect(info.protocolUsed).toBe("6");
   expect(info.protocolCode).toBe("6");
   expect(info.voltage).toBe(12.4);
+});
+
+test("Renault K-line fallback uses the ECU physical init and wakeup address", async () => {
+  const commands: string[] = [];
+  let protocol = "";
+  const { transport } = fakeTransport((command, respond) => {
+    commands.push(command);
+    if (command === "ATI") return respond("vLinker FS\r>");
+    if (command.startsWith("ATSP")) {
+      protocol = command.slice(4);
+      return respond("OK\r>");
+    }
+    if (command === "3E 00") {
+      return respond(protocol === "4" ? "7E 00\r>" : "NO DATA\r>");
+    }
+    if (command === "ATDP") return respond("ISO 14230-4 (KWP 5BAUD)\r>");
+    if (command === "ATDPN") return respond("4\r>");
+    if (command === "ATRV") return respond("12.4V\r>");
+    respond("OK\r>");
+  });
+  const elm = new Elm327Client(transport);
+
+  const info = await elm.init(loganProfile as EcuProfile);
+
+  expect(info.protocolUsed).toBe("4");
+  expect(commands).toContain("ATIIA 10");
+  expect(commands).toContain("ATWM 81 10 F1 3E");
+  expect(commands).toContain("ATSW 96");
+  expect(commands.indexOf("ATIIA 10")).toBeGreaterThan(commands.indexOf("ATSP4"));
 });
 
 test("a fragmented late reply is discarded before the next command is written", async () => {
