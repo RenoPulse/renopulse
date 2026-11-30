@@ -23,7 +23,7 @@ import type {
   LogLevel,
   VehicleState,
 } from "../types";
-import { clamp, hexByte, isAsciiVin, normalizeHex, round } from "../util";
+import { clamp, hexByte, isAsciiVin, normalizeHex, round, sleep } from "../util";
 
 const NRC: Record<number, string> = {
   0x10: "общий отказ",
@@ -201,7 +201,7 @@ export class VehicleSession {
     this.log(
       "info",
       options.simulator
-        ? "Запуск демо-стенда (виртуальный vLinker FS + ЭБУ Renault)"
+        ? `Запуск демо-стенда (виртуальный vLinker FS + ${profile.name})`
         : `Подключение к ${options.port} (${profile.name})`,
     );
 
@@ -282,9 +282,31 @@ export class VehicleSession {
         this.log("info", `Проверка ${path} на ${baudRate} бод`);
         await transport.open();
         elm = this.createElm(transport);
-        const identity = await elm.command("ATI", { timeoutMs: 1800 });
-        if (!identity.ok) {
-          throw new Error("адаптер не ответил на ATI");
+
+        // USB-сериал адаптера может занять время на инициализацию после открытия порта.
+        // Пустой CR будит ELM327 и завершает возможную недописанную команду прошлой сессии.
+        await sleep(150);
+        try {
+          await transport.write("\r");
+          await sleep(120);
+        } catch {
+          // Ошибка записи будет поймана на первой настоящей команде.
+        }
+
+        let answered = false;
+        for (const probe of ["ATI", "ATE0", "ATI"]) {
+          try {
+            const result = await elm.command(probe, { timeoutMs: probe === "ATI" ? 1800 : 1300 });
+            if (result.ok) {
+              answered = true;
+              break;
+            }
+          } catch {
+            // Пробуем следующую команду синхронизации.
+          }
+        }
+        if (!answered) {
+          throw new Error("адаптер не ответил на ATI/ATE0");
         }
         this.log("info", `Порт ${path} открыт на ${baudRate} бод`);
         return { transport, elm, baudRate };
@@ -548,6 +570,10 @@ export class VehicleSession {
   setFanIds(ids: { low?: string; high?: string }): void {
     const validate = (value: string | undefined, speed: FanSpeed): string | undefined => {
       if (!value) return undefined;
+      const action = speed === 1 ? this.profile?.fan.low : this.profile?.fan.high;
+      if (action?.type === "none") {
+        throw new Error("Для этого профиля нет команд вентилятора — менять ID не нужно");
+      }
       const clean = value.trim().toUpperCase().replace(/\s+/g, "");
       if (!/^[0-9A-F]+$/.test(clean) || clean.length % 2 !== 0) {
         throw new Error(`Некорректный ID «${value}»: нужны только hex-байты`);
@@ -556,7 +582,6 @@ export class VehicleSession {
         throw new Error(`Некорректный ID «${value}»: нужно 1–4 байта в hex`);
       }
 
-      const action = speed === 1 ? this.profile?.fan.low : this.profile?.fan.high;
       const expectedLength =
         action?.type === "kwp-output" ? 2 : action?.type === "uds-routine" ? 4 : null;
       if (expectedLength && clean.length !== expectedLength) {
@@ -677,6 +702,12 @@ export class VehicleSession {
     }
 
     const baseAction = speed === 1 ? profile.fan.low : profile.fan.high;
+    if (baseAction.type === "none") {
+      throw new Error(
+        baseAction.reason ??
+          "Для выбранного профиля тест вентилятора не поддерживается: доступна только диагностика OBD",
+      );
+    }
     const action = this.withOverride(baseAction, speed);
     const onCommand = this.onCommand(action);
 
@@ -799,6 +830,8 @@ export class VehicleSession {
         return `31 01 ${spacedHex(action.id)}`;
       case "raw":
         return action.on;
+      case "none":
+        throw new Error(action.reason ?? "Тест вентилятора не поддерживается этим профилем");
     }
   }
 
@@ -812,6 +845,8 @@ export class VehicleSession {
         return `31 02 ${spacedHex(action.id)}`;
       case "raw":
         return action.off ?? null;
+      case "none":
+        return null;
     }
   }
 
