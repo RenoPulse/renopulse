@@ -88,6 +88,7 @@
               <div><dt>Адаптер</dt><dd id="ecu-adapter">—</dd></div>
             </dl>
             <button class="btn btn-ghost btn-block" id="btn-scan">Поиск ЭБУ на K-line</button>
+            <a class="btn btn-ghost btn-block report-link" href="/api/report" download>Скачать диагностический отчёт</a>
           </section>
 
           <section class="card dtc-card">
@@ -100,6 +101,11 @@
               <button class="btn btn-danger-ghost" id="btn-dtc-clear">Стереть</button>
             </div>
             <div class="dtc-list empty" id="dtc-list">Коды ещё не считаны</div>
+            <div class="diag-summary" id="diag-summary">
+              <div class="diag-row"><span>MIL / Check Engine</span><b id="mil-state">—</b></div>
+              <div class="diag-row"><span>Readiness</span><b id="readiness-state">—</b></div>
+            </div>
+            <div class="freeze-box" id="freeze-box" hidden></div>
           </section>
         </aside>
 
@@ -167,6 +173,19 @@
               </div>
             </article>
           </div>
+
+          <section class="card chart-card">
+            <div class="card-head">
+              <h2>График</h2>
+              <button class="link-btn" id="btn-chart-clear">Очистить</button>
+            </div>
+            <canvas id="live-chart" height="178"></canvas>
+            <div class="chart-legend">
+              <span><i class="legend-line coolant"></i>Температура ОЖ, °C</span>
+              <span><i class="legend-line voltage"></i>Напряжение, В</span>
+              <span><i class="legend-strip"></i>Полоса внизу — работа вентилятора</span>
+            </div>
+          </section>
 
           <section class="card fan-card" id="fan-card">
             <div class="fan-head">
@@ -264,7 +283,8 @@
               <p>
                 Зажигание включено, двигатель заглушён, рычаг в нейтрали, под капотом нет людей и
                 посторонних предметов. Вентилятор может включиться внезапно. Автостоп сработает по
-                таймеру, но кнопка СТОП всегда под рукой.
+                таймеру, но кнопка СТОП всегда под рукой. Если окно интерфейса закрыть во время теста,
+                RenoPulse попытается автоматически снять управление вентилятором.
               </p>
             </div>
           </section>
@@ -277,6 +297,11 @@
               <span class="live-dot" id="live-dot"></span>
             </div>
             <div class="live-list" id="live-list"></div>
+            <div class="record-panel">
+              <button class="btn btn-ghost" id="btn-record-toggle">● Запись CSV</button>
+              <a class="link-btn" href="/api/recording.csv" download id="record-download">Скачать</a>
+              <span class="record-status" id="record-status">не записывается</span>
+            </div>
           </section>
 
           <section class="card log-card">

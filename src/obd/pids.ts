@@ -45,6 +45,43 @@ export const PID_DEFINITIONS: PidDefinition[] = [
     decode: (b) => byte(b, 0),
   },
   {
+    pid: "0A",
+    key: "fuelPressure",
+    name: "Давление топлива",
+    unit: "кПа",
+    min: 0,
+    max: 765,
+    decode: (b) => (byte(b, 0) === undefined ? undefined : (b[0] as number) * 3),
+  },
+  {
+    pid: "0B",
+    key: "map",
+    name: "Давление во впуске",
+    unit: "кПа",
+    min: 0,
+    max: 255,
+    decode: (b) => byte(b, 0),
+  },
+  {
+    pid: "0E",
+    key: "timingAdvance",
+    name: "Опережение зажигания",
+    unit: "°",
+    min: -64,
+    max: 63.5,
+    decode: (b) => (byte(b, 0) === undefined ? undefined : (b[0] as number) / 2 - 64),
+  },
+  {
+    pid: "10",
+    key: "maf",
+    name: "Расход воздуха",
+    unit: "г/с",
+    min: 0,
+    max: 655.35,
+    decode: (b) =>
+      b.length < 2 ? undefined : ((b[0] as number) * 256 + (b[1] as number)) / 100,
+  },
+  {
     pid: "11",
     key: "throttle",
     name: "Дроссель",
@@ -110,6 +147,15 @@ export const PID_DEFINITIONS: PidDefinition[] = [
     max: 65535,
     decode: (b) =>
       b.length < 2 ? undefined : (b[0] as number) * 256 + (b[1] as number),
+  },
+  {
+    pid: "2F",
+    key: "fuelLevel",
+    name: "Уровень топлива",
+    unit: "%",
+    min: 0,
+    max: 100,
+    decode: (b) => (byte(b, 0) === undefined ? undefined : ((b[0] as number) * 100) / 255),
   },
 ];
 

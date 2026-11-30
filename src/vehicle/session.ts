@@ -1,4 +1,5 @@
-import { parseDtcList } from "../obd/dtc";
+import { decodeDtc, parseDtcList } from "../obd/dtc";
+import { decodeMonitorStatus, decodeSupportedPids } from "../obd/diagnostics";
 import {
   Elm327Client,
   payloadBytes,
@@ -39,6 +40,24 @@ const NRC: Record<number, string> = {
 
 const BAUD_CANDIDATES = [38400, 115200, 9600];
 const MAX_LOGS = 400;
+const MAX_RECORDING_SAMPLES = 20_000;
+const RECORDING_KEYS: (keyof LiveData)[] = [
+  "rpm",
+  "coolant",
+  "speed",
+  "voltage",
+  "load",
+  "throttle",
+  "intake",
+  "maf",
+  "map",
+  "fuelPressure",
+  "timingAdvance",
+  "fuelTrimShort",
+  "fuelTrimLong",
+  "fuelLevel",
+  "runtime",
+];
 
 function initialState(): VehicleState {
   return {
@@ -53,6 +72,9 @@ function initialState(): VehicleState {
     ecu: null,
     live: {},
     dtcs: { stored: [], pending: [], permanent: [], readAt: null },
+    monitor: { mil: null, dtcCount: null, compressionIgnition: null, readiness: [], readAt: null },
+    freezeFrame: { dtc: null, values: {}, raw: null, readAt: null },
+    recording: { active: false, startedAt: null, samples: 0, lastSampleAt: null },
     fan: { speed: 0, until: null, total: 0, secondsLeft: 0, command: null, error: null },
     scanning: false,
     error: null,
@@ -88,6 +110,10 @@ export class VehicleSession {
   private lastSecondsLeft = -1;
 
   private fanIds: { low?: string; high?: string } = {};
+
+  private supportedPids: Set<number> | null = null;
+  private recordingRows: string[] = [];
+  private recordingActive = false;
 
   constructor(profiles: EcuProfile[]) {
     this.profiles = profiles;
@@ -164,6 +190,7 @@ export class VehicleSession {
     this.fanIds = {};
     this.state = {
       ...initialState(),
+      recording: { ...this.state.recording, active: false },
       connecting: true,
       demo: Boolean(options.simulator),
       port: options.port,
@@ -213,6 +240,7 @@ export class VehicleSession {
         }
       }
 
+      await this.detectSupportedPids(elm);
       await this.identify(elm);
 
       this.state.connected = true;
@@ -286,6 +314,38 @@ export class VehicleSession {
     );
   }
 
+  private async detectSupportedPids(elm: Elm327Client): Promise<void> {
+    this.supportedPids = null;
+    const supported = new Set<number>();
+    let responses = 0;
+
+    for (const basePid of [0x00, 0x20, 0x40]) {
+      try {
+        const pid = hexByte(basePid);
+        const result = await elm.command(`01 ${pid}`, { timeoutMs: 2200, quiet: true });
+        if (!result.ok) continue;
+        const bytes = payloadBytes(result);
+        const index = findResponse(bytes, 0x41, basePid);
+        if (index < 0) continue;
+        for (const item of decodeSupportedPids(basePid, bytes.slice(index + 2, index + 6))) {
+          supported.add(item);
+        }
+        responses++;
+      } catch {
+      }
+    }
+
+    if (responses && supported.size) {
+      this.supportedPids = supported;
+      this.log("info", `ЭБУ сообщил о поддержке ${supported.size} стандартных PID`);
+    }
+  }
+
+  private isPidSupported(pidHex: string): boolean {
+    if (!this.supportedPids) return true;
+    return this.supportedPids.has(parseInt(pidHex, 16));
+  }
+
   private async identify(elm: Elm327Client): Promise<void> {
     const profile = this.profile;
     if (!profile) return;
@@ -332,12 +392,14 @@ export class VehicleSession {
 
   async disconnect(): Promise<void> {
     this.stopPolling();
+    if (this.recordingActive) this.stopRecording("отключение");
     if (this.state.fan.speed) await this.stopFan("отключение");
     this.clearFanTimers();
 
     const elm = this.elm;
     this.elm = null;
     this.transport = null;
+    this.supportedPids = null;
     if (elm) {
       try {
         await elm.close();
@@ -348,6 +410,7 @@ export class VehicleSession {
 
     this.state = {
       ...initialState(),
+      recording: { ...this.state.recording, active: false },
       profileId: this.state.profileId,
       port: this.state.port,
       demo: this.state.demo,
@@ -371,8 +434,72 @@ export class VehicleSession {
       permanent,
       readAt: Date.now(),
     };
+
+    await this.readMonitorStatus().catch((error) => {
+      this.log("warn", `Статус MIL/readiness: ${error instanceof Error ? error.message : String(error)}`);
+    });
+    await this.readFreezeFrame().catch((error) => {
+      this.log("warn", `Freeze frame: ${error instanceof Error ? error.message : String(error)}`);
+    });
+
     this.emitState();
     return { stored, pending, permanent };
+  }
+
+  private async readMonitorStatus(): Promise<void> {
+    const elm = this.requireElm();
+    if (!this.isPidSupported("01")) return;
+
+    const result = await elm.command("01 01", { timeoutMs: 3000, quiet: true });
+    if (!result.ok) return;
+    const bytes = payloadBytes(result);
+    const index = findResponse(bytes, 0x41, 0x01);
+    if (index < 0) return;
+    this.state.monitor = decodeMonitorStatus(bytes.slice(index + 2, index + 6));
+  }
+
+  private async readFreezeFrame(): Promise<void> {
+    const elm = this.requireElm();
+    const dtcResult = await elm.command("02 02", { timeoutMs: 3000, quiet: true });
+    if (!dtcResult.ok) {
+      this.state.freezeFrame = { dtc: null, values: {}, raw: null, readAt: Date.now() };
+      return;
+    }
+
+    const dtcBytes = payloadBytes(dtcResult);
+    const dtcIndex = findResponse(dtcBytes, 0x42, 0x02);
+    const high = dtcIndex >= 0 ? dtcBytes[dtcIndex + 2] : undefined;
+    const low = dtcIndex >= 0 ? dtcBytes[dtcIndex + 3] : undefined;
+    if (high === undefined || low === undefined || (high === 0 && low === 0)) {
+      this.state.freezeFrame = { dtc: null, values: {}, raw: null, readAt: Date.now() };
+      return;
+    }
+
+    const decoded = decodeDtc(high, low);
+    const frame: VehicleState["freezeFrame"] = {
+      dtc: decoded.code,
+      values: {},
+      raw: decoded.raw,
+      readAt: Date.now(),
+    };
+
+    const freezePids = ["0C", "0D", "05", "04", "0F", "10", "11", "42", "0B", "0E", "2F"];
+    for (const pid of freezePids) {
+      if (!this.isPidSupported(pid)) continue;
+      const definition = PID_DEFINITIONS.find((item) => item.pid === pid);
+      if (!definition) continue;
+      const result = await elm.command(`02 ${pid}`, { timeoutMs: 2200, quiet: true });
+      if (!result.ok) continue;
+      const bytes = payloadBytes(result);
+      const index = findResponse(bytes, 0x42, parseInt(pid, 16));
+      if (index < 0) continue;
+      const value = definition.decode(bytes.slice(index + 2));
+      if (value !== undefined && Number.isFinite(value)) {
+        frame.values[definition.key] = round(value, 2);
+      }
+    }
+
+    this.state.freezeFrame = frame;
   }
 
   private async readDtcService(service: string, kind: DtcKind): Promise<Dtc[]> {
@@ -412,6 +539,8 @@ export class VehicleSession {
     }
 
     this.state.dtcs = { stored: [], pending: [], permanent: [], readAt: Date.now() };
+    this.state.freezeFrame = { dtc: null, values: {}, raw: null, readAt: Date.now() };
+    await this.readMonitorStatus().catch(() => undefined);
     this.emitState();
     this.log("ok", "Коды неисправностей стёрты");
   }
@@ -471,6 +600,66 @@ export class VehicleSession {
       return Number.isFinite(voltage) ? voltage : null;
     } catch {
       return null;
+    }
+  }
+
+  startRecording(): void {
+    if (!this.state.connected) throw new Error("Сначала подключитесь к автомобилю");
+    const header = [
+      "timestamp_iso",
+      "timestamp_ms",
+      ...RECORDING_KEYS,
+      "fan_speed",
+      "fan_seconds_left",
+      "connected",
+    ].join(",");
+    this.recordingRows = [header];
+    this.recordingActive = true;
+    this.state.recording = {
+      active: true,
+      startedAt: Date.now(),
+      samples: 0,
+      lastSampleAt: null,
+    };
+    this.emitState();
+    this.log("ok", "Запись параметров в CSV начата");
+  }
+
+  stopRecording(reason = "вручную"): number {
+    if (!this.recordingActive) return this.state.recording.samples;
+    this.recordingActive = false;
+    this.state.recording.active = false;
+    this.emitState();
+    this.log("info", `Запись параметров остановлена (${reason}), точек: ${this.state.recording.samples}`);
+    return this.state.recording.samples;
+  }
+
+  recordingCsv(): string {
+    return this.recordingRows.length ? `${this.recordingRows.join("\r\n")}\r\n` : "";
+  }
+
+  private captureRecordingSample(): void {
+    if (!this.recordingActive) return;
+    const now = Date.now();
+    const values = RECORDING_KEYS.map((key) => {
+      const value = this.state.live[key];
+      return value === undefined ? "" : String(round(value, 3));
+    });
+    const row = [
+      new Date(now).toISOString(),
+      String(now),
+      ...values,
+      String(this.state.fan.speed),
+      String(this.state.fan.secondsLeft),
+      this.state.connected ? "1" : "0",
+    ].join(",");
+    this.recordingRows.push(row);
+    this.state.recording.samples++;
+    this.state.recording.lastSampleAt = now;
+
+    if (this.state.recording.samples >= MAX_RECORDING_SAMPLES) {
+      this.stopRecording("достигнут лимит точек");
+      this.log("warn", `Запись остановлена: лимит ${MAX_RECORDING_SAMPLES} точек`);
     }
   }
 
@@ -785,6 +974,7 @@ export class VehicleSession {
       try {
         for (const definition of PID_DEFINITIONS) {
           if (!this.elm?.isOpen || this.suspendPolling || !this.state.connected) break;
+          if (!this.isPidSupported(definition.pid)) continue;
           const result = await this.elm.command(`01 ${definition.pid}`, {
             timeoutMs: 2600,
             quiet: true,
@@ -798,6 +988,7 @@ export class VehicleSession {
             this.state.live[definition.key] = round(value, 2);
           }
         }
+        this.captureRecordingSample();
         this.emitState();
       } catch (error) {
         this.log(

@@ -3,6 +3,7 @@ import { loadProfiles } from "./profiles";
 import { listSerialPorts } from "./serial/transport";
 import type { EcuProfile, FanSpeed } from "./types";
 import { VehicleSession } from "./vehicle/session";
+import { buildDiagnosticReport } from "./report";
 import indexHtml from "../public/index.html" with { type: "text" };
 import appJs from "../public/app.js" with { type: "text" };
 import stylesCss from "../public/styles.css" with { type: "text" };
@@ -20,7 +21,7 @@ export interface RunningServer {
   session: VehicleSession;
 }
 
-const VERSION = "1.0.0";
+const VERSION = "1.1.0";
 
 export { logToFile } from "./logging";
 
@@ -41,6 +42,20 @@ export async function startServer(options: StartOptions): Promise<RunningServer>
 
   let server: Bun.Server<unknown> | null = null;
   let port = options.port;
+  let uiSockets = 0;
+  let uiWasConnected = false;
+  let interfaceCloseTimer: ReturnType<typeof setTimeout> | null = null;
+
+  const interfaceClosed = (): void => {
+    if (!uiWasConnected || uiSockets > 0) return;
+    if (interfaceCloseTimer) clearTimeout(interfaceCloseTimer);
+    interfaceCloseTimer = setTimeout(() => {
+      if (uiSockets > 0 || !session.state.fan.speed) return;
+      session
+        .stopFan("окно интерфейса закрыто")
+        .catch((error) => logToFile(`[deadman] ${formatError(error)}`));
+    }, 2500);
+  };
 
   for (let attempt = 0; attempt < 20 && !server; attempt++) {
     try {
@@ -52,6 +67,12 @@ export async function startServer(options: StartOptions): Promise<RunningServer>
         },
         websocket: {
           open(ws) {
+            uiSockets++;
+            uiWasConnected = true;
+            if (interfaceCloseTimer) {
+              clearTimeout(interfaceCloseTimer);
+              interfaceCloseTimer = null;
+            }
             ws.subscribe("state");
             ws.subscribe("log");
             ws.send(
@@ -74,8 +95,10 @@ export async function startServer(options: StartOptions): Promise<RunningServer>
             }
           },
           close(ws) {
+            uiSockets = Math.max(0, uiSockets - 1);
             ws.unsubscribe("state");
             ws.unsubscribe("log");
+            interfaceClosed();
           },
         },
         error(error) {
@@ -222,6 +245,25 @@ async function handleApi(
               "Cache-Control": "no-store",
             },
           });
+        case "/api/recording.csv": {
+          const csv = session.recordingCsv();
+          if (!csv) return json({ ok: false, error: "CSV пока пуст — начните запись параметров" }, 404);
+          return new Response(csv, {
+            headers: {
+              "Content-Type": "text/csv; charset=utf-8",
+              "Content-Disposition": `attachment; filename=renopulse-live-${new Date().toISOString().replace(/[:.]/g, "-")}.csv`,
+              "Cache-Control": "no-store",
+            },
+          });
+        }
+        case "/api/report":
+          return new Response(buildDiagnosticReport(session.state, session.recentLogs()), {
+            headers: {
+              "Content-Type": "text/html; charset=utf-8",
+              "Content-Disposition": `attachment; filename=renopulse-report-${new Date().toISOString().replace(/[:.]/g, "-")}.html`,
+              "Cache-Control": "no-store",
+            },
+          });
       }
       return json({ ok: false, error: "Неизвестный метод API" }, 404);
     }
@@ -266,6 +308,14 @@ async function handleApi(
 
       case "/api/dtcs/clear":
         await session.clearDtcs();
+        return json({ ok: true, state: session.state });
+
+      case "/api/recording/start":
+        session.startRecording();
+        return json({ ok: true, state: session.state });
+
+      case "/api/recording/stop":
+        session.stopRecording("кнопка в интерфейсе");
         return json({ ok: true, state: session.state });
 
       case "/api/fan/start": {
