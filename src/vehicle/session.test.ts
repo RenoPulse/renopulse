@@ -121,3 +121,58 @@ test("connection-only profile rejects fan activation before touching the vehicle
   expect(commands).toEqual([]);
   expect(session.state.fan.speed).toBe(0);
 });
+
+function dtcSession(responses: Record<string, string>) {
+  const session = new VehicleSession([profile as EcuProfile]);
+  const commands: string[] = [];
+  let receive: (chunk: string) => void;
+  const transport: Transport = {
+    kind: "simulator",
+    label: "dtc-test",
+    isOpen: true,
+    async open() {},
+    async close() {},
+    onData(handler) { receive = handler; },
+    onClose() {},
+    async write(text) {
+      const command = text.trim();
+      commands.push(command);
+      receive(`${responses[command] ?? "NO DATA"}\r>`);
+    },
+  };
+  session["elm"] = new Elm327Client(transport);
+  session["profile"] = profile as EcuProfile;
+  session.state.connected = true;
+  return { session, commands };
+}
+
+test("Renault KWP DTC fallback tries documented service 18 variants", async () => {
+  const { session, commands } = dtcSession({
+    "03": "7F 03 11",
+    "18 00 FF 00": "7F 18 12",
+    "18 02 FF 00": "58 01 01 35 FF",
+    "07": "NO DATA",
+    "0A": "NO DATA",
+    "01 01": "NO DATA",
+    "02 02": "NO DATA",
+  });
+
+  const dtcs = await session.readDtcs();
+
+  expect(dtcs.stored.map((dtc) => dtc.code)).toEqual(["P0135"]);
+  expect(commands.slice(0, 3)).toEqual(["03", "18 00 FF 00", "18 02 FF 00"]);
+  expect(commands).not.toContain("18 FF 00 FF");
+});
+
+test("negative mode 04 response falls back to Renault KWP clear DTC", async () => {
+  const { session, commands } = dtcSession({
+    "04": "7F 04 11",
+    "14 FF 00": "54 FF 00",
+    "01 01": "NO DATA",
+  });
+
+  await session.clearDtcs();
+
+  expect(commands.slice(0, 2)).toEqual(["04", "14 FF 00"]);
+  expect(session.state.dtcs.stored).toEqual([]);
+});
