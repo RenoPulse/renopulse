@@ -35,6 +35,8 @@ interface Pending {
 type Logger = (level: LogLevel, message: string) => void;
 type TraceLogger = (message: string) => void;
 
+const RESYNC_WAIT_MS = 300;
+
 const ERROR_TOKENS = [
   "UNABLE TO CONNECT",
   "CAN ERROR",
@@ -52,6 +54,7 @@ export class Elm327Client {
   private pending: Pending | null = null;
   private tail: Promise<unknown> = Promise.resolve();
   private resync = false;
+  private finishResync: (() => void) | null = null;
   private closed = false;
 
   constructor(
@@ -223,15 +226,15 @@ export class Elm327Client {
   }
 
   private onData(chunk: string): void {
-    this.buffer += chunk;
-
     if (this.resync) {
-      const prompt = this.buffer.indexOf(">");
+      const prompt = chunk.indexOf(">");
       if (prompt === -1) return;
-      this.buffer = this.buffer.slice(prompt + 1);
+      chunk = chunk.slice(prompt + 1);
       this.resync = false;
+      this.finishResync?.();
     }
 
+    this.buffer += chunk;
     if (!this.pending) {
       // Без активной команды данные не нужны; защищаем буфер от роста.
       if (this.buffer.length > 4096) this.buffer = "";
@@ -250,7 +253,23 @@ export class Elm327Client {
     pending.resolve(text);
   }
 
-  private exec(command: string, options: ElmOptions): Promise<ElmResult> {
+  private async exec(command: string, options: ElmOptions): Promise<ElmResult> {
+    if (this.resync) {
+      // Wait for the previous command's prompt before writing again. Some
+      // adapters stay silent, so fall back to a fresh command after a short wait.
+      await new Promise<void>((resolve) => {
+        const finish = () => {
+          clearTimeout(timer);
+          this.finishResync = null;
+          this.resync = false;
+          resolve();
+        };
+        const timer = setTimeout(finish, RESYNC_WAIT_MS);
+        this.finishResync = finish;
+      });
+    }
+    if (!this.isOpen) throw new Error("Адаптер не подключён");
+
     const timeoutMs = options.timeoutMs ?? 3500;
     const quiet = options.quiet ?? false;
     const startedAt = performance.now();
@@ -259,7 +278,6 @@ export class Elm327Client {
       // При открытии USB-порта адаптер может прислать boot-мусор или старый prompt.
       // Если не вычистить его, первый ATI мгновенно «завершается» пустым ответом.
       this.buffer = "";
-      this.resync = false;
 
       const timer = setTimeout(() => {
         if (this.pending?.command === command) this.pending = null;
@@ -267,6 +285,7 @@ export class Elm327Client {
         this.trace(
           `TIMEOUT ${command} after=${timeoutMs}ms partial=${traceText(this.buffer) || "—"}`,
         );
+        this.buffer = "";
         reject(new ElmTimeoutError(command, timeoutMs));
       }, timeoutMs);
 

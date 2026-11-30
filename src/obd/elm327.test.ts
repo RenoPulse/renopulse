@@ -73,3 +73,30 @@ test("adapter identity timeout does not block ECU initialization", async () => {
   expect(info.protocolCode).toBe("6");
   expect(info.voltage).toBe(12.4);
 });
+
+test("a fragmented late reply is discarded before the next command is written", async () => {
+  let finishLateReply: (() => void) | undefined;
+  let promptSent = false;
+  const { transport } = fakeTransport((command, respond) => {
+    if (command === "ATRV") {
+      respond("12.");
+      finishLateReply = () => {
+        respond("4V\r");
+        promptSent = true;
+        respond(">");
+      };
+    } else if (command === "ATSP6") {
+      expect(promptSent).toBe(true);
+      respond("OK\r>");
+    }
+  });
+  const elm = new Elm327Client(transport);
+
+  await expect(elm.command("ATRV", { timeoutMs: 10 })).rejects.toThrow();
+  const next = elm.command("ATSP6", { timeoutMs: 100 });
+  // Let the queued command reach the recovery wait before sending the prompt.
+  await Bun.sleep(0);
+  finishLateReply?.();
+
+  expect((await next).lines).toEqual(["OK"]);
+});

@@ -186,8 +186,14 @@ export async function runHardwareTest(
 
     await applyFormatting(elm);
 
-    const rv = await elm.command("ATRV", { timeoutMs: 1800 });
-    voltage = parseVoltage(rv);
+    let voltageDetail = "Адаптер не сообщил напряжение.";
+    try {
+      const rv = await elm.command("ATRV", { timeoutMs: 1800 });
+      voltage = parseVoltage(rv);
+      if (rv.raw) voltageDetail = `Адаптер ответил «${rv.raw}», напряжение не распознано.`;
+    } catch (error) {
+      voltageDetail = `Не удалось измерить напряжение: ${error instanceof Error ? error.message : String(error)}`;
+    }
     if (voltage !== null && voltage >= 10.5) {
       steps.push({
         key: "power",
@@ -208,7 +214,7 @@ export async function runHardwareTest(
         key: "power",
         title: "Питание через OBD-кабель",
         status: "warn",
-        detail: rv.raw ? `Адаптер ответил «${rv.raw}», напряжение не распознано.` : "Адаптер не сообщил напряжение.",
+        detail: voltageDetail,
         advice: "Некоторые клоны не поддерживают ATRV. Это не доказывает неисправность кабеля.",
       });
     }
@@ -331,20 +337,23 @@ async function probeVehicleBus(
   const failures: string[] = [];
 
   for (const protocol of candidates) {
-    await elm.command(`ATSP${protocol}`, { timeoutMs: 1400, quiet: true });
-    await applyFormatting(elm);
-    if (protocol === "4" || protocol === "5") {
-      await elm.command("ATIB10", { timeoutMs: 1400, quiet: true });
-      await elm.command("ATAT0", { timeoutMs: 1400, quiet: true });
-      await elm.command("ATST FF", { timeoutMs: 1400, quiet: true });
-    } else {
-      await elm.command("ATAT1", { timeoutMs: 1400, quiet: true });
-    }
-    if (profile.header) {
-      await elm.command(`ATSH ${spacedHex(profile.header)}`, { timeoutMs: 1400, quiet: true });
-    }
-
     try {
+      const selected = await elm.command(`ATSP${protocol}`, { timeoutMs: 1400, quiet: true });
+      if (!selected.ok) {
+        failures.push(`${protocol}: ${selected.error ?? "протокол не принят адаптером"}`);
+        continue;
+      }
+      await applyFormatting(elm);
+      if (protocol === "4" || protocol === "5") {
+        await elm.command("ATIB10", { timeoutMs: 1400, quiet: true });
+        await elm.command("ATAT0", { timeoutMs: 1400, quiet: true });
+        await elm.command("ATST FF", { timeoutMs: 1400, quiet: true });
+      } else {
+        await elm.command("ATAT1", { timeoutMs: 1400, quiet: true });
+      }
+      if (profile.header) {
+        await elm.command(`ATSH ${spacedHex(profile.header)}`, { timeoutMs: 1400, quiet: true });
+      }
       const result = await elm.command(probe, { timeoutMs: 2400, quiet: true });
       if (result.ok) {
         return {

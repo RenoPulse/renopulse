@@ -23,6 +23,7 @@ export interface RunningServer {
 }
 
 const VERSION = "1.1.0";
+type SerialReservation = { owner: "connect" | "hardware-test" | null };
 
 export { logToFile } from "./logging";
 
@@ -33,6 +34,7 @@ export async function startServer(options: StartOptions): Promise<RunningServer>
   const profiles: EcuProfile[] = loadProfiles();
   logToFile(`[server] профили: ${profiles.map((profile) => profile.id).join(", ") || "нет"}`);
   const session = new VehicleSession(profiles);
+  const serialReservation: SerialReservation = { owner: null };
   const hostname = options.hostname ?? "127.0.0.1";
 
   session.onLog((entry) => {
@@ -64,7 +66,7 @@ export async function startServer(options: StartOptions): Promise<RunningServer>
         port,
         hostname,
         fetch(request, srv) {
-          return handleRequest(request, srv, session, profiles);
+          return handleRequest(request, srv, session, profiles, serialReservation);
         },
         websocket: {
           open(ws) {
@@ -168,6 +170,7 @@ async function handleRequest(
   srv: Bun.Server<unknown>,
   session: VehicleSession,
   profiles: EcuProfile[],
+  serialReservation: SerialReservation,
 ): Promise<Response> {
   const url = new URL(request.url);
   const path = url.pathname;
@@ -184,7 +187,7 @@ async function handleRequest(
   }
 
   if (path.startsWith("/api/")) {
-    return handleApi(request, path, session, profiles);
+    return handleApi(request, path, session, profiles, serialReservation);
   }
 
   const asset = staticAsset(path);
@@ -222,6 +225,7 @@ async function handleApi(
   path: string,
   session: VehicleSession,
   profiles: EcuProfile[],
+  serialReservation: SerialReservation,
 ): Promise<Response> {
   try {
     if (request.method === "GET") {
@@ -279,28 +283,7 @@ async function handleApi(
     }
 
     switch (path) {
-      case "/api/hardware-test": {
-        if (session.state.connected || session.state.connecting) {
-          throw new Error("Самопроверка доступна только после отключения от автомобиля");
-        }
-        const body = await readJson<{
-          port?: string;
-          baudRate?: number;
-          profileId?: string;
-          simulator?: boolean;
-        }>(request);
-        if (!body.profileId) throw new Error("Не выбран профиль ЭБУ");
-        const simulator = Boolean(body.simulator) || body.port === "__sim__";
-        if (!simulator && !body.port) throw new Error("Не выбран COM-порт");
-        const result = await runHardwareTest({
-          port: body.port ?? "__sim__",
-          baudRate: body.baudRate,
-          profileId: body.profileId,
-          simulator,
-        }, profiles);
-        return json({ ok: true, result });
-      }
-
+      case "/api/hardware-test":
       case "/api/connect": {
         const body = await readJson<{
           port?: string;
@@ -308,16 +291,38 @@ async function handleApi(
           profileId?: string;
           simulator?: boolean;
         }>(request);
+
+        const hardwareTest = path === "/api/hardware-test";
+        if (serialReservation.owner === "hardware-test") {
+          throw new Error("Самопроверка уже выполняется");
+        }
+        if (hardwareTest && (serialReservation.owner === "connect" || session.state.connected || session.state.connecting)) {
+          throw new Error("Самопроверка доступна только после отключения от автомобиля");
+        }
+        if (serialReservation.owner === "connect") {
+          throw new Error("Подключение уже выполняется");
+        }
+
         if (!body.profileId) throw new Error("Не выбран профиль ЭБУ");
         const simulator = Boolean(body.simulator) || body.port === "__sim__";
         if (!simulator && !body.port) throw new Error("Не выбран COM-порт");
-        await session.connect({
+        const options = {
           port: body.port ?? "__sim__",
           baudRate: body.baudRate,
           profileId: body.profileId,
           simulator,
-        });
-        return json({ ok: true, state: session.state });
+        };
+        serialReservation.owner = hardwareTest ? "hardware-test" : "connect";
+        try {
+          if (hardwareTest) {
+            const result = await runHardwareTest(options, profiles);
+            return json({ ok: true, result });
+          }
+          await session.connect(options);
+          return json({ ok: true, state: session.state });
+        } finally {
+          serialReservation.owner = null;
+        }
       }
 
       case "/api/disconnect":

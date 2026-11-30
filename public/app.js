@@ -50,6 +50,8 @@
 
   let state = structuredClone(EMPTY_STATE);
   let profiles = [];
+  let renderedProfile = null;
+  const fanIdDrafts = new Map();
   let ports = [];
   let logs = [];
   let ws = null;
@@ -117,13 +119,9 @@
     return profiles.find((p) => p.id === activeId) || null;
   }
 
-  function profileFanSupported(profile) {
-    return Boolean(
-      profile &&
-        profile.fan &&
-        profile.fan.low?.type !== "none" &&
-        profile.fan.high?.type !== "none",
-    );
+  function profileFanSupported(profile, speed) {
+    const action = profile?.fan?.[speed];
+    return Boolean(action && action.type !== "none");
   }
 
   function saveSelection() {
@@ -312,7 +310,7 @@
       hint.textContent = "Профиль не выбран";
       return;
     }
-    const fanSupported = profileFanSupported(profile);
+    const fanSupported = profileFanSupported(profile, "low") || profileFanSupported(profile, "high");
     const status = !fanSupported
       ? "только диагностика OBD · вентилятор недоступен"
       : profile.verified
@@ -323,17 +321,28 @@
 
   function renderFanIds() {
     const profile = currentProfile();
-    if (!profile) return;
-    const supported = profileFanSupported(profile);
-    const low = localStorage.getItem(`renopulse.fanid.${profile.id}.low`) || "";
-    const high = localStorage.getItem(`renopulse.fanid.${profile.id}.high`) || "";
-    $("fan-id-low").value = supported ? low : "";
-    $("fan-id-high").value = supported ? high : "";
-    $("fan-id-low").placeholder = supported ? profile.fan.low.id || "9F" : "недоступно";
-    $("fan-id-high").placeholder = supported ? profile.fan.high.id || "A0" : "недоступно";
-    $("fan-id-low").disabled = !supported;
-    $("fan-id-high").disabled = !supported;
-    $("btn-apply-ids").disabled = !supported;
+    const changed = profile?.id !== renderedProfile?.id;
+    if (changed && renderedProfile) {
+      fanIdDrafts.set(renderedProfile.id, {
+        low: $("fan-id-low").value,
+        high: $("fan-id-high").value,
+      });
+    }
+    let anySupported = false;
+    for (const [speed, fallback] of [["low", "9F"], ["high", "A0"]]) {
+      const input = $(`fan-id-${speed}`);
+      const supported = profileFanSupported(profile, speed);
+      if (changed) {
+        input.value = supported
+          ? fanIdDrafts.get(profile.id)?.[speed] ?? localStorage.getItem(`renopulse.fanid.${profile.id}.${speed}`) ?? ""
+          : "";
+      }
+      input.placeholder = supported ? profile.fan[speed].id || fallback : "недоступно";
+      input.disabled = !supported;
+      anySupported ||= supported;
+    }
+    $("btn-apply-ids").disabled = !anySupported;
+    renderedProfile = profile;
   }
 
   function escapeHtml(text) {
@@ -751,13 +760,14 @@
   function renderFan() {
     const fan = state.fan || { speed: 0 };
     const profile = currentProfile();
-    const fanSupported = profileFanSupported(profile);
+    const lowSupported = profileFanSupported(profile, "low");
+    const highSupported = profileFanSupported(profile, "high");
     const low = $("fan-low");
     const high = $("fan-high");
     low.classList.toggle("active", fan.speed === 1);
     high.classList.toggle("active", fan.speed === 2);
-    low.querySelector(".fan-state").textContent = fan.speed === 1 ? "Работает" : fanSupported ? "Выкл" : "Недоступно";
-    high.querySelector(".fan-state").textContent = fan.speed === 2 ? "Работает" : fanSupported ? "Выкл" : "Недоступно";
+    low.querySelector(".fan-state").textContent = fan.speed === 1 ? "Работает" : lowSupported ? "Выкл" : "Недоступно";
+    high.querySelector(".fan-state").textContent = fan.speed === 2 ? "Работает" : highSupported ? "Выкл" : "Недоступно";
     $("fan-stop").disabled = !fan.speed;
 
     const timer = $("fan-timer");
@@ -777,16 +787,16 @@
       status.textContent = `Скорость ${fan.speed} · ${fan.command || ""} · осталось ${left} с`;
     } else {
       status.className = "fan-status";
-      status.textContent = !fanSupported
+      status.textContent = !lowSupported && !highSupported
         ? "Для этого профиля доступна только диагностика OBD — тест вентилятора отключён"
         : state.connected
           ? "Вентилятор не активен"
           : "Подключитесь к автомобилю";
     }
 
-    const disabled = !state.connected || Boolean(state.connecting) || !fanSupported;
-    low.disabled = disabled;
-    high.disabled = disabled;
+    const disabled = !state.connected || Boolean(state.connecting);
+    low.disabled = disabled || !lowSupported;
+    high.disabled = disabled || !highSupported;
   }
 
   /* -------------------------- Connection ------------------------- */
@@ -830,7 +840,7 @@
       button.classList.remove("connected");
       return;
     }
-    button.disabled = false;
+    button.disabled = hardwareTestBusy;
     if (state.connected) {
       button.textContent = "Отключиться";
       button.classList.add("connected");
@@ -899,6 +909,10 @@
     renderDtc();
     renderDiagnostics();
     renderRecording();
+    if (currentProfile() !== renderedProfile) {
+      updateProfileHint();
+      renderFanIds();
+    }
     renderFan();
     $("btn-scan").disabled = !state.connected || state.demo;
     $("btn-dtc-read").disabled = !state.connected;
@@ -976,6 +990,7 @@
     }
     hardwareTestBusy = true;
     hardwareResult = null;
+    renderConnectionButton();
     renderHardwareButton();
     renderHardwareTest();
     try {
@@ -996,6 +1011,7 @@
       toast(error.message, "error", 9000);
     } finally {
       hardwareTestBusy = false;
+      renderConnectionButton();
       renderHardwareButton();
       renderHardwareTest();
     }
@@ -1003,14 +1019,17 @@
 
   async function applyFanIds(silent = false) {
     const profile = currentProfile();
-    if (!profile || !profileFanSupported(profile)) return;
-    const low = $("fan-id-low").value.trim();
-    const high = $("fan-id-high").value.trim();
-    localStorage.setItem(`renopulse.fanid.${profile.id}.low`, low);
-    localStorage.setItem(`renopulse.fanid.${profile.id}.high`, high);
+    const ids = {};
+    for (const speed of ["low", "high"]) {
+      if (!profileFanSupported(profile, speed)) continue;
+      const id = $(`fan-id-${speed}`).value.trim();
+      ids[speed] = id;
+      localStorage.setItem(`renopulse.fanid.${profile.id}.${speed}`, id);
+    }
+    if (!Object.keys(ids).length) return;
     if (!state.connected) return;
     try {
-      await api("/api/fan/ids", { low, high });
+      await api("/api/fan/ids", ids);
       if (!silent) toast("ID команд обновлены", "ok");
     } catch (error) {
       toast(error.message, "error");
@@ -1066,7 +1085,7 @@
   }
 
   function openFanModal(speed) {
-    if (!profileFanSupported(currentProfile())) {
+    if (!profileFanSupported(currentProfile(), speed === 1 ? "low" : "high")) {
       toast("Для этого профиля тест вентилятора недоступен", "warn");
       return;
     }
