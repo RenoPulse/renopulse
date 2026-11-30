@@ -105,3 +105,19 @@ test("fan start, refresh and stop accept 7F within routine data but reject a mat
   }
   expect(session.state.fan.speed).toBe(0);
 });
+
+test("connection-only profile rejects fan activation before touching the vehicle", async () => {
+  const { session, commands } = fanSession();
+  const ecu = profile as EcuProfile;
+  session["profile"] = {
+    ...ecu,
+    fan: {
+      low: { type: "none", reason: "тест вентилятора неизвестен" },
+      high: { type: "none", reason: "тест вентилятора неизвестен" },
+    },
+  };
+
+  await expect(session.startFan(1, 10)).rejects.toThrow("тест вентилятора неизвестен");
+  expect(commands).toEqual([]);
+  expect(session.state.fan.speed).toBe(0);
+});

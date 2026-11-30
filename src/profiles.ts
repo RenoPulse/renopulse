@@ -4,11 +4,13 @@ import type { EcuProfile } from "./types";
 import logan1 from "../profiles/logan-1-ems3132.json";
 import sirius from "../profiles/renault-kline-sirius32.json";
 import logan2 from "../profiles/logan-2-uds.json";
+import fordTourneoConnect from "../profiles/ford-tourneo-connect-2007.json";
 
 const EMBEDDED: EcuProfile[] = [
   logan1 as EcuProfile,
   sirius as EcuProfile,
   logan2 as EcuProfile,
+  fordTourneoConnect as EcuProfile,
 ];
 
 function isValidProfile(value: unknown): value is EcuProfile {

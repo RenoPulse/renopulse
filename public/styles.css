@@ -2000,3 +2000,99 @@ input:disabled {
 .record-status.on {
   color: var(--red);
 }
+
+/* ---------- Hardware self-test ---------- */
+
+.hw-test-btn {
+  margin-top: 10px;
+}
+
+.hw-test {
+  margin-top: 10px;
+  border-top: 1px solid var(--border-soft);
+  padding-top: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.hw-summary {
+  border-radius: 10px;
+  padding: 9px 10px;
+  font-size: 12px;
+  line-height: 1.35;
+  background: rgba(255, 176, 32, 0.1);
+  border: 1px solid rgba(255, 176, 32, 0.22);
+  color: var(--amber);
+}
+
+.hw-summary.ok {
+  background: rgba(53, 211, 153, 0.09);
+  border-color: rgba(53, 211, 153, 0.22);
+  color: var(--green);
+}
+
+.hw-summary.bad {
+  background: rgba(255, 77, 79, 0.09);
+  border-color: rgba(255, 77, 79, 0.24);
+  color: var(--red);
+}
+
+.hw-step {
+  display: grid;
+  grid-template-columns: 30px 1fr;
+  gap: 8px;
+  align-items: start;
+  font-size: 12px;
+}
+
+.hw-step b {
+  display: block;
+  color: #d6e0eb;
+  font-size: 12px;
+}
+
+.hw-step p {
+  margin: 3px 0 0;
+  color: var(--muted);
+  line-height: 1.35;
+}
+
+.hw-step small {
+  display: block;
+  margin-top: 4px;
+  color: var(--amber);
+  line-height: 1.35;
+}
+
+.hw-mark {
+  width: 26px;
+  height: 22px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 8px;
+  font-size: 10px;
+  font-weight: 800;
+  color: var(--green);
+  background: rgba(53, 211, 153, 0.1);
+  border: 1px solid rgba(53, 211, 153, 0.22);
+}
+
+.hw-step.warn .hw-mark {
+  color: var(--amber);
+  background: rgba(255, 176, 32, 0.1);
+  border-color: rgba(255, 176, 32, 0.22);
+}
+
+.hw-step.error .hw-mark {
+  color: var(--red);
+  background: rgba(255, 77, 79, 0.1);
+  border-color: rgba(255, 77, 79, 0.24);
+}
+
+.hw-step.skipped .hw-mark {
+  color: var(--dim);
+  background: rgba(91, 106, 123, 0.09);
+  border-color: var(--border);
+}

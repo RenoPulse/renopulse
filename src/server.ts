@@ -4,6 +4,7 @@ import { listSerialPorts } from "./serial/transport";
 import type { EcuProfile, FanSpeed } from "./types";
 import { VehicleSession } from "./vehicle/session";
 import { buildDiagnosticReport } from "./report";
+import { runHardwareTest } from "./hardware-test";
 import indexHtml from "../public/index.html" with { type: "text" };
 import appJs from "../public/app.js" with { type: "text" };
 import stylesCss from "../public/styles.css" with { type: "text" };
@@ -278,6 +279,28 @@ async function handleApi(
     }
 
     switch (path) {
+      case "/api/hardware-test": {
+        if (session.state.connected || session.state.connecting) {
+          throw new Error("Самопроверка доступна только после отключения от автомобиля");
+        }
+        const body = await readJson<{
+          port?: string;
+          baudRate?: number;
+          profileId?: string;
+          simulator?: boolean;
+        }>(request);
+        if (!body.profileId) throw new Error("Не выбран профиль ЭБУ");
+        const simulator = Boolean(body.simulator) || body.port === "__sim__";
+        if (!simulator && !body.port) throw new Error("Не выбран COM-порт");
+        const result = await runHardwareTest({
+          port: body.port ?? "__sim__",
+          baudRate: body.baudRate,
+          profileId: body.profileId,
+          simulator,
+        }, profiles);
+        return json({ ok: true, result });
+      }
+
       case "/api/connect": {
         const body = await readJson<{
           port?: string;

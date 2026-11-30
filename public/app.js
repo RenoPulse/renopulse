@@ -57,6 +57,8 @@
   let pendingSpeed = 1;
   let lastError = "";
   let busy = false;
+  let hardwareTestBusy = false;
+  let hardwareResult = null;
   let chartSamples = [];
   let lastChartSampleAt = 0;
   const CHART_MAX_SAMPLES = 240;
@@ -105,10 +107,23 @@
   function setBusy(value) {
     busy = value;
     renderConnectionButton();
+    renderHardwareButton();
   }
 
   function currentProfile() {
-    return profiles.find((p) => p.id === $("profile-select").value) || null;
+    const activeId = (state.connected || state.connecting) && state.profileId
+      ? state.profileId
+      : $("profile-select").value;
+    return profiles.find((p) => p.id === activeId) || null;
+  }
+
+  function profileFanSupported(profile) {
+    return Boolean(
+      profile &&
+        profile.fan &&
+        profile.fan.low?.type !== "none" &&
+        profile.fan.high?.type !== "none",
+    );
   }
 
   function saveSelection() {
@@ -297,19 +312,28 @@
       hint.textContent = "Профиль не выбран";
       return;
     }
-    const status = profile.verified ? "команды проверены" : "ID требует проверки";
-    hint.innerHTML = `${escapeHtml(profile.vehicle)} · ${escapeHtml(profile.ecu)}<br><span class="${profile.verified ? "hint-ok" : "hint-warn"}">${status}</span>`;
+    const fanSupported = profileFanSupported(profile);
+    const status = !fanSupported
+      ? "только диагностика OBD · вентилятор недоступен"
+      : profile.verified
+        ? "команды проверены"
+        : "ID требует проверки";
+    hint.innerHTML = `${escapeHtml(profile.vehicle)} · ${escapeHtml(profile.ecu)}<br><span class="${profile.verified && fanSupported ? "hint-ok" : "hint-warn"}">${status}</span>`;
   }
 
   function renderFanIds() {
     const profile = currentProfile();
     if (!profile) return;
+    const supported = profileFanSupported(profile);
     const low = localStorage.getItem(`renopulse.fanid.${profile.id}.low`) || "";
     const high = localStorage.getItem(`renopulse.fanid.${profile.id}.high`) || "";
-    $("fan-id-low").value = low;
-    $("fan-id-high").value = high;
-    $("fan-id-low").placeholder = profile.fan.low.id || "9F";
-    $("fan-id-high").placeholder = profile.fan.high.id || "A0";
+    $("fan-id-low").value = supported ? low : "";
+    $("fan-id-high").value = supported ? high : "";
+    $("fan-id-low").placeholder = supported ? profile.fan.low.id || "9F" : "недоступно";
+    $("fan-id-high").placeholder = supported ? profile.fan.high.id || "A0" : "недоступно";
+    $("fan-id-low").disabled = !supported;
+    $("fan-id-high").disabled = !supported;
+    $("btn-apply-ids").disabled = !supported;
   }
 
   function escapeHtml(text) {
@@ -726,12 +750,14 @@
 
   function renderFan() {
     const fan = state.fan || { speed: 0 };
+    const profile = currentProfile();
+    const fanSupported = profileFanSupported(profile);
     const low = $("fan-low");
     const high = $("fan-high");
     low.classList.toggle("active", fan.speed === 1);
     high.classList.toggle("active", fan.speed === 2);
-    low.querySelector(".fan-state").textContent = fan.speed === 1 ? "Работает" : "Выкл";
-    high.querySelector(".fan-state").textContent = fan.speed === 2 ? "Работает" : "Выкл";
+    low.querySelector(".fan-state").textContent = fan.speed === 1 ? "Работает" : fanSupported ? "Выкл" : "Недоступно";
+    high.querySelector(".fan-state").textContent = fan.speed === 2 ? "Работает" : fanSupported ? "Выкл" : "Недоступно";
     $("fan-stop").disabled = !fan.speed;
 
     const timer = $("fan-timer");
@@ -751,17 +777,50 @@
       status.textContent = `Скорость ${fan.speed} · ${fan.command || ""} · осталось ${left} с`;
     } else {
       status.className = "fan-status";
-      status.textContent = state.connected
-        ? "Вентилятор не активен"
-        : "Подключитесь к автомобилю";
+      status.textContent = !fanSupported
+        ? "Для этого профиля доступна только диагностика OBD — тест вентилятора отключён"
+        : state.connected
+          ? "Вентилятор не активен"
+          : "Подключитесь к автомобилю";
     }
 
-    const disabled = !state.connected || Boolean(state.connecting);
+    const disabled = !state.connected || Boolean(state.connecting) || !fanSupported;
     low.disabled = disabled;
     high.disabled = disabled;
   }
 
   /* -------------------------- Connection ------------------------- */
+
+  function renderHardwareButton() {
+    const button = $("btn-hw-test");
+    if (!button) return;
+    button.disabled = hardwareTestBusy || busy || state.connected || state.connecting;
+    button.textContent = hardwareTestBusy ? "Проверка…" : "Проверить драйвер и кабель";
+  }
+
+  function renderHardwareTest() {
+    const box = $("hw-test");
+    if (!box) return;
+    if (!hardwareTestBusy && !hardwareResult) {
+      box.hidden = true;
+      box.innerHTML = "";
+      return;
+    }
+    box.hidden = false;
+    if (hardwareTestBusy) {
+      box.innerHTML = '<div class="hw-summary">Идёт проверка COM-порта, адаптера и линии связи…</div>';
+      return;
+    }
+
+    const rows = (hardwareResult.steps || []).map((step) => {
+      const mark = step.status === "ok" ? "OK" : step.status === "warn" ? "!" : step.status === "skipped" ? "—" : "×";
+      return `<div class="hw-step ${step.status}">
+        <span class="hw-mark">${mark}</span>
+        <div><b>${escapeHtml(step.title)}</b><p>${escapeHtml(step.detail)}</p>${step.advice ? `<small>${escapeHtml(step.advice)}</small>` : ""}</div>
+      </div>`;
+    }).join("");
+    box.innerHTML = `<div class="hw-summary ${hardwareResult.ok ? "ok" : "bad"}">${escapeHtml(hardwareResult.summary)}</div>${rows}`;
+  }
 
   function renderConnectionButton() {
     const button = $("btn-connect");
@@ -832,6 +891,8 @@
     if (!state.error) lastError = "";
 
     renderConnectionButton();
+    renderHardwareButton();
+    renderHardwareTest();
     renderGauges();
     renderLive();
     collectChartSample();
@@ -901,9 +962,48 @@
     }
   }
 
+  async function runHardwareCheck() {
+    if (state.connected || state.connecting) {
+      toast("Отключитесь от автомобиля перед самопроверкой", "warn");
+      return;
+    }
+    const port = $("port-select").value;
+    const profileId = $("profile-select").value;
+    const baudValue = $("baud-select").value;
+    if (!profileId) {
+      toast("Выберите профиль ЭБУ", "warn");
+      return;
+    }
+    hardwareTestBusy = true;
+    hardwareResult = null;
+    renderHardwareButton();
+    renderHardwareTest();
+    try {
+      const data = await api("/api/hardware-test", {
+        port,
+        profileId,
+        baudRate: baudValue ? Number(baudValue) : undefined,
+        simulator: port === "__sim__",
+      });
+      hardwareResult = data.result;
+      toast(data.result.summary, data.result.ok ? "ok" : "warn", 9000);
+    } catch (error) {
+      hardwareResult = {
+        ok: false,
+        summary: error.message,
+        steps: [{ key: "api", title: "Самопроверка", status: "error", detail: error.message }],
+      };
+      toast(error.message, "error", 9000);
+    } finally {
+      hardwareTestBusy = false;
+      renderHardwareButton();
+      renderHardwareTest();
+    }
+  }
+
   async function applyFanIds(silent = false) {
     const profile = currentProfile();
-    if (!profile) return;
+    if (!profile || !profileFanSupported(profile)) return;
     const low = $("fan-id-low").value.trim();
     const high = $("fan-id-high").value.trim();
     localStorage.setItem(`renopulse.fanid.${profile.id}.low`, low);
@@ -966,6 +1066,10 @@
   }
 
   function openFanModal(speed) {
+    if (!profileFanSupported(currentProfile())) {
+      toast("Для этого профиля тест вентилятора недоступен", "warn");
+      return;
+    }
     if (!state.connected) {
       toast("Сначала подключитесь к автомобилю", "warn");
       return;
@@ -1138,6 +1242,7 @@
 
   function bindEvents() {
     $("btn-connect").addEventListener("click", toggleConnect);
+    $("btn-hw-test").addEventListener("click", runHardwareCheck);
     $("btn-refresh-ports").addEventListener("click", loadPorts);
     $("btn-quit").addEventListener("click", quitApp);
     $("port-select").addEventListener("change", () => {
@@ -1148,6 +1253,7 @@
     $("profile-select").addEventListener("change", () => {
       updateProfileHint();
       renderFanIds();
+      renderFan();
       saveSelection();
     });
     $("fan-duration").addEventListener("change", saveSelection);

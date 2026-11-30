@@ -152,6 +152,11 @@ export type FanAction =
       on: string;
       off?: string;
       refreshMs?: number;
+    }
+  | {
+      /** Профиль только для диагностики: безопасная команда вентилятора неизвестна. */
+      type: "none";
+      reason?: string;
     };
 
 export interface EcuProfile {

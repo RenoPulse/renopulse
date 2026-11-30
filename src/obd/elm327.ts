@@ -103,8 +103,7 @@ export class Elm327Client {
     voltage: number | null;
     protocolUsed: string;
   }> {
-    const identity = await this.command("ATI", { timeoutMs: 2500 });
-    const adapter = identity.lines[0]?.trim() || "ELM327";
+    const adapter = await this.readAdapterIdentity();
 
     await this.applyFormatting();
     const protocolUsed = await this.selectProtocol(profile);
@@ -126,6 +125,27 @@ export class Elm327Client {
     };
   }
 
+  /**
+   * ATI полезна для отображения имени адаптера, но не должна блокировать подключение:
+   * часть клонов отвечает на неё нестабильно или вообще не отвечает.
+   */
+  private async readAdapterIdentity(): Promise<string> {
+    for (const command of ["ATI", "AT@1"]) {
+      try {
+        const result = await this.command(command, { timeoutMs: 1600, quiet: command !== "ATI" });
+        const identity = result.lines.find((line) => line.toUpperCase() !== "OK")?.trim();
+        if (result.ok && identity) return identity;
+      } catch {
+        // Пробуем следующий способ идентификации.
+      }
+    }
+    this.log(
+      "warn",
+      "Адаптер не ответил на ATI — продолжаю как с ELM327-совместимым (это не блокирует диагностику)",
+    );
+    return "ELM327-совместимый адаптер";
+  }
+
   private async selectProtocol(profile: EcuProfile): Promise<string> {
     const candidates = [
       profile.protocol,
@@ -137,33 +157,41 @@ export class Elm327Client {
     let lastError: string | undefined;
 
     for (const protocol of candidates) {
-      await this.command(`ATSP${protocol}`, { timeoutMs: 2000 });
-      // vLinker FS и часть клонов сбрасывают настройки формата при смене протокола.
-      await this.applyFormatting();
-
-      if (protocol === "4" || protocol === "5") {
-        // K-line Renault: 10400 бод, фиксированные тайминги.
-        await this.command("ATIB10", { timeoutMs: 2000, quiet: true });
-        await this.command("ATAT0", { timeoutMs: 2000, quiet: true });
-        await this.command("ATST FF", { timeoutMs: 2000, quiet: true });
-      } else {
-        await this.command("ATAT1", { timeoutMs: 2000, quiet: true });
-      }
-
-      if (profile.header) {
-        await this.command(`ATSH ${spacedHex(profile.header)}`, { timeoutMs: 2000 });
-      }
-      const result = await this.command(probe, { timeoutMs: 2800 });
-      if (result.ok) {
-        if (protocol !== profile.protocol) {
-          this.log(
-            "warn",
-            `Профиль рассчитывал на протокол ${profile.protocol}, но ЭБУ ответил на ${protocol}. Использую ${protocol}.`,
-          );
+      try {
+        const selected = await this.command(`ATSP${protocol}`, { timeoutMs: 2000 });
+        if (!selected.ok) {
+          lastError = selected.error ?? "протокол не принят адаптером";
+          continue;
         }
-        return protocol;
+        // vLinker FS и часть клонов сбрасывают настройки формата при смене протокола.
+        await this.applyFormatting();
+
+        if (protocol === "4" || protocol === "5") {
+          // K-line: 10400 бод, фиксированные тайминги.
+          await this.command("ATIB10", { timeoutMs: 2000, quiet: true });
+          await this.command("ATAT0", { timeoutMs: 2000, quiet: true });
+          await this.command("ATST FF", { timeoutMs: 2000, quiet: true });
+        } else {
+          await this.command("ATAT1", { timeoutMs: 2000, quiet: true });
+        }
+
+        if (profile.header) {
+          await this.command(`ATSH ${spacedHex(profile.header)}`, { timeoutMs: 2000 });
+        }
+        const result = await this.command(probe, { timeoutMs: 2800 });
+        if (result.ok) {
+          if (protocol !== profile.protocol) {
+            this.log(
+              "warn",
+              `Профиль рассчитывал на протокол ${profile.protocol}, но ЭБУ ответил на ${protocol}. Использую ${protocol}.`,
+            );
+          }
+          return protocol;
+        }
+        lastError = result.error ?? "нет ответа";
+      } catch (error) {
+        lastError = error instanceof Error ? error.message : String(error);
       }
-      lastError = result.error ?? "нет ответа";
     }
 
     throw new Error(
@@ -228,6 +256,11 @@ export class Elm327Client {
     const startedAt = performance.now();
 
     return new Promise<ElmResult>((resolve, reject) => {
+      // При открытии USB-порта адаптер может прислать boot-мусор или старый prompt.
+      // Если не вычистить его, первый ATI мгновенно «завершается» пустым ответом.
+      this.buffer = "";
+      this.resync = false;
+
       const timer = setTimeout(() => {
         if (this.pending?.command === command) this.pending = null;
         this.resync = true;
@@ -307,12 +340,13 @@ function parseElmResponse(command: string, text: string): ElmResult {
 
   const hex = joinHexLines(lines);
   const hasOk = lines.some((line) => line.toUpperCase() === "OK");
+  const isAtCommand = /^AT/i.test(command.trim());
 
   return {
     command,
     lines,
     hex,
-    ok: !error && (hex.length > 0 || hasOk),
+    ok: !error && ((isAtCommand && lines.length > 0) || hex.length > 0 || hasOk),
     error,
     raw: raw.replace(/\r\n|\r|\n/g, " | "),
   };
