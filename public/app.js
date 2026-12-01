@@ -61,6 +61,8 @@
   let busy = false;
   let hardwareTestBusy = false;
   let hardwareResult = null;
+  let profileDetectBusy = false;
+  let profileDetectResult = null;
   let chartSamples = [];
   let lastChartSampleAt = 0;
   const CHART_MAX_SAMPLES = 240;
@@ -110,6 +112,7 @@
     busy = value;
     renderConnectionButton();
     renderHardwareButton();
+    renderProfileDetectButton();
   }
 
   function currentProfile() {
@@ -804,8 +807,15 @@
   function renderHardwareButton() {
     const button = $("btn-hw-test");
     if (!button) return;
-    button.disabled = hardwareTestBusy || busy || state.connected || state.connecting;
+    button.disabled = hardwareTestBusy || profileDetectBusy || busy || state.connected || state.connecting;
     button.textContent = hardwareTestBusy ? "Проверка…" : "Проверить драйвер и кабель";
+  }
+
+  function renderProfileDetectButton() {
+    const button = $("btn-profile-detect");
+    if (!button) return;
+    button.disabled = hardwareTestBusy || profileDetectBusy || busy || state.connected || state.connecting;
+    button.textContent = profileDetectBusy ? "Подбор…" : "Подобрать профиль Logan";
   }
 
   function renderHardwareTest() {
@@ -832,6 +842,51 @@
     box.innerHTML = `<div class="hw-summary ${hardwareResult.ok ? "ok" : "bad"}">${escapeHtml(hardwareResult.summary)}</div>${rows}`;
   }
 
+  function renderProfileDetect() {
+    const box = $("profile-detect");
+    if (!box) return;
+    if (!profileDetectBusy && !profileDetectResult) {
+      box.hidden = true;
+      box.innerHTML = "";
+      return;
+    }
+    box.hidden = false;
+    if (profileDetectBusy) {
+      box.innerHTML = '<div class="hw-summary">Подбор профиля: пробую профили Logan/Renault на выбранном порту…</div>';
+      return;
+    }
+
+    const rows = (profileDetectResult.candidates || []).map((item) => {
+      const status = item.status === "ok" ? "ok" : item.status === "no-response" ? "warn" : "error";
+      const mark = item.status === "ok" ? "OK" : item.status === "no-response" ? "—" : "×";
+      const useBtn = item.status === "ok"
+        ? `<button class="link-btn use-profile-btn" data-profile-id="${escapeHtml(item.profileId)}">Использовать</button>`
+        : "";
+      return `<div class="hw-step ${status}">
+        <span class="hw-mark">${mark}</span>
+        <div>
+          <b>${escapeHtml(item.name)}</b>
+          <p>${escapeHtml(item.ecu)} · ${escapeHtml(item.detail)}</p>
+          ${useBtn}
+        </div>
+      </div>`;
+    }).join("");
+    box.innerHTML = `<div class="hw-summary ${profileDetectResult.ok ? "ok" : "bad"}">${escapeHtml(profileDetectResult.summary)}</div>${rows}`;
+
+    for (const btn of box.querySelectorAll(".use-profile-btn")) {
+      btn.addEventListener("click", () => {
+        const id = btn.getAttribute("data-profile-id");
+        if (!id) return;
+        $("profile-select").value = id;
+        updateProfileHint();
+        renderFanIds();
+        renderFan();
+        saveSelection();
+        toast(`Выбран профиль: ${currentProfile()?.name ?? id}`, "ok");
+      });
+    }
+  }
+
   function renderConnectionButton() {
     const button = $("btn-connect");
     if (busy || state.connecting) {
@@ -840,7 +895,7 @@
       button.classList.remove("connected");
       return;
     }
-    button.disabled = hardwareTestBusy;
+    button.disabled = hardwareTestBusy || profileDetectBusy;
     if (state.connected) {
       button.textContent = "Отключиться";
       button.classList.add("connected");
@@ -992,6 +1047,7 @@
     hardwareResult = null;
     renderConnectionButton();
     renderHardwareButton();
+    renderProfileDetectButton();
     renderHardwareTest();
     try {
       const data = await api("/api/hardware-test", {
@@ -1013,7 +1069,53 @@
       hardwareTestBusy = false;
       renderConnectionButton();
       renderHardwareButton();
+      renderProfileDetectButton();
       renderHardwareTest();
+    }
+  }
+
+  async function runProfileDetect() {
+    if (state.connected || state.connecting) {
+      toast("Отключитесь от автомобиля перед подбором профиля", "warn");
+      return;
+    }
+    const port = $("port-select").value;
+    const baudValue = $("baud-select").value;
+    profileDetectBusy = true;
+    profileDetectResult = null;
+    renderConnectionButton();
+    renderHardwareButton();
+    renderProfileDetectButton();
+    renderProfileDetect();
+    try {
+      const data = await api("/api/profile-detect", {
+        port,
+        baudRate: baudValue ? Number(baudValue) : undefined,
+        simulator: port === "__sim__",
+      });
+      profileDetectResult = data.result;
+      if (data.result.recommendedProfileId) {
+        $("profile-select").value = data.result.recommendedProfileId;
+        updateProfileHint();
+        renderFanIds();
+        renderFan();
+        saveSelection();
+      }
+      toast(data.result.summary, data.result.ok ? "ok" : "warn", 9000);
+    } catch (error) {
+      profileDetectResult = {
+        ok: false,
+        summary: error.message,
+        candidates: [],
+        recommendedProfileId: null,
+      };
+      toast(error.message, "error", 9000);
+    } finally {
+      profileDetectBusy = false;
+      renderConnectionButton();
+      renderHardwareButton();
+      renderProfileDetectButton();
+      renderProfileDetect();
     }
   }
 
@@ -1262,6 +1364,7 @@
   function bindEvents() {
     $("btn-connect").addEventListener("click", toggleConnect);
     $("btn-hw-test").addEventListener("click", runHardwareCheck);
+    $("btn-profile-detect").addEventListener("click", runProfileDetect);
     $("btn-refresh-ports").addEventListener("click", loadPorts);
     $("btn-quit").addEventListener("click", quitApp);
     $("port-select").addEventListener("change", () => {
