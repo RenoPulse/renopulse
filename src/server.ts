@@ -4,7 +4,7 @@ import { listSerialPorts } from "./serial/transport";
 import type { EcuProfile, FanSpeed } from "./types";
 import { VehicleSession } from "./vehicle/session";
 import { buildDiagnosticReport } from "./report";
-import { runHardwareTest } from "./hardware-test";
+import { detectProfiles, runHardwareTest } from "./hardware-test";
 import indexHtml from "../public/index.html" with { type: "text" };
 import appJs from "../public/app.js" with { type: "text" };
 import stylesCss from "../public/styles.css" with { type: "text" };
@@ -23,7 +23,7 @@ export interface RunningServer {
 }
 
 const VERSION = "1.1.0";
-type SerialReservation = { owner: "connect" | "hardware-test" | null };
+type SerialReservation = { owner: "connect" | "hardware-test" | "profile-detect" | null };
 
 export { logToFile } from "./logging";
 
@@ -284,30 +284,51 @@ async function handleApi(
 
     switch (path) {
       case "/api/hardware-test":
+      case "/api/profile-detect":
       case "/api/connect": {
         const body = await readJson<{
           port?: string;
           baudRate?: number;
           profileId?: string;
+          profileIds?: string[];
           simulator?: boolean;
         }>(request);
 
         const hardwareTest = path === "/api/hardware-test";
-        if (serialReservation.owner === "hardware-test") {
-          throw new Error("Самопроверка уже выполняется");
+        const profileDetect = path === "/api/profile-detect";
+        if (serialReservation.owner) {
+          const busyLabel =
+            serialReservation.owner === "hardware-test"
+              ? "Самопроверка"
+              : serialReservation.owner === "profile-detect"
+                ? "Подбор профиля"
+                : "Подключение";
+          throw new Error(`${busyLabel} уже выполняется`);
         }
-        if (hardwareTest && (serialReservation.owner === "connect" || session.state.connected || session.state.connecting)) {
-          throw new Error("Самопроверка доступна только после отключения от автомобиля");
+        if ((hardwareTest || profileDetect) && (session.state.connected || session.state.connecting)) {
+          throw new Error("Отключитесь от автомобиля перед проверкой или подбором профиля");
         }
-        if (serialReservation.owner === "connect") {
-          throw new Error("Подключение уже выполняется");
+
+        const simulator = Boolean(body.simulator) || body.port === "__sim__";
+        if (!simulator && !body.port) throw new Error("Не выбран COM-порт");
+        const port = body.port ?? "__sim__";
+
+        if (profileDetect) {
+          serialReservation.owner = "profile-detect";
+          try {
+            const result = await detectProfiles(
+              { port, baudRate: body.baudRate, simulator, profileIds: body.profileIds },
+              profiles,
+            );
+            return json({ ok: true, result });
+          } finally {
+            serialReservation.owner = null;
+          }
         }
 
         if (!body.profileId) throw new Error("Не выбран профиль ЭБУ");
-        const simulator = Boolean(body.simulator) || body.port === "__sim__";
-        if (!simulator && !body.port) throw new Error("Не выбран COM-порт");
         const options = {
-          port: body.port ?? "__sim__",
+          port,
           baudRate: body.baudRate,
           profileId: body.profileId,
           simulator,
