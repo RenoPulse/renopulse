@@ -647,7 +647,10 @@ export class VehicleIac extends VehicleFan {
     await this.ensureReadyForIac(elm);
 
     const rpm = await this.readRpmForSafety(elm);
-    if (rpm !== undefined && rpm > 300) {
+    if (rpm === undefined) {
+      throw new Error("Не удалось достоверно прочитать обороты двигателя. Actuator test отменён: без этого нельзя безопасно подтвердить, что двигатель заглушён.");
+    }
+    if (rpm > 300) {
       throw new Error(`Двигатель работает (${Math.round(rpm)} об/мин). Actuator test РХХ выполняется только при включённом зажигании и заглушённом двигателе.`);
     }
     const before = this.profile?.iac?.native
@@ -762,9 +765,11 @@ export class VehicleIac extends VehicleFan {
     const demoEngine = this.state.demo;
     if (demoEngine) await this.setDemoEngine(elm, true);
     const rpm = await this.readRpmForSafety(elm);
-    if (rpm !== undefined && rpm < 500) {
+    if (rpm === undefined || rpm < 500) {
       if (demoEngine) await this.setDemoEngine(elm, false);
-      throw new Error("Активный тест выполняется только на работающем двигателе на холостом ходу");
+      throw new Error(rpm === undefined
+        ? "Не удалось достоверно прочитать обороты двигателя. Активный тест отменён."
+        : "Активный тест выполняется только на работающем двигателе на холостом ходу");
     }
 
     let applied = 0;
@@ -864,7 +869,10 @@ export class VehicleIac extends VehicleFan {
     control.progress(0.05, "Проверка безопасности", "Проверяю, что двигатель заглушён");
     await this.ensureReadyForIac(elm);
     const rpm = await this.readRpmForSafety(elm);
-    if (rpm !== undefined && rpm > 300) {
+    if (rpm === undefined) {
+      throw new Error("Не удалось достоверно прочитать обороты двигателя. Сброс обучения отменён: без этого нельзя безопасно подтвердить, что двигатель заглушён.");
+    }
+    if (rpm > 300) {
       throw new Error(`Двигатель работает (${Math.round(rpm)} об/мин). Сброс обучения РХХ выполняется только при включённом зажигании и заглушённом двигателе.`);
     }
     control.throwIfCancelled();

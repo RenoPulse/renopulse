@@ -108,6 +108,21 @@ test("output test uses documented Sirius Output Control start/status/stop sequen
   expect(session.state.iac.lastAction?.ok).toBe(true);
 });
 
+
+test("output test refuses to actuate when engine rpm cannot be verified", async () => {
+  const { session, commands } = klineSession(ecu, (command) => {
+    if (command === "3E") return "7E";
+    return "NO DATA";
+  });
+
+  session.startIacOutputTest({ cycles: 2, confirm: true });
+  await waitIac(session);
+
+  expect(session.state.iac.operation.phase).toBe("Ошибка");
+  expect(session.state.iac.operation.message).toContain("Не удалось достоверно прочитать обороты");
+  expect(commands).not.toContain("30 83 00 02");
+});
+
 test("target step sends documented correction command and requires confirmation", async () => {
   const { session, commands } = klineSession(ecu, (command) => {
     if (command === "3B D1 10") return "7B D1";
