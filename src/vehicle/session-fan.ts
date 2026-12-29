@@ -17,6 +17,7 @@ export class VehicleFan extends VehicleFanActions {
 
   async startFan(speed: FanSpeed, seconds: number): Promise<void> {
     this.assertAdaptationResetIdle();
+    this.assertIacIdle();
     const elm = this.requireElm();
     if (!this.state.connected) throw new Error("Сначала подключитесь к автомобилю");
     const profile = this.profile;

@@ -40,6 +40,7 @@ export class VehicleDtcDiagnostics extends VehiclePidPolling {
     permanent: Dtc[];
   }> {
     this.assertAdaptationResetIdle();
+    this.assertIacIdle();
     const elm = this.requireElm();
     if (!(await this.ensureSession(elm))) {
       this.log("warn", "Не удалось восстановить диагностическую сессию для чтения DTC.");
@@ -180,6 +181,7 @@ export class VehicleDtcDiagnostics extends VehiclePidPolling {
 
   async clearDtcs(): Promise<void> {
     this.assertAdaptationResetIdle();
+    this.assertIacIdle();
     const elm = this.requireElm();
     if (!(await this.ensureSession(elm))) {
       throw new Error("ЭБУ не отвечает: не удалось восстановить диагностическую сессию.");

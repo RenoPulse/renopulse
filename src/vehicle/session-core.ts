@@ -4,6 +4,7 @@ import type { Transport } from "../serial/transport";
 import type {
   AdaptationResetState,
   EcuProfile,
+  IacState,
   LogEntry,
   LogLevel,
   VehicleState,
@@ -13,6 +14,33 @@ export const MAX_LOGS = 400;
 
 export function isKlineProtocol(protocol: string): boolean {
   return protocol === "3" || protocol === "4" || protocol === "5";
+}
+
+export function initialIacState(configured = false): IacState {
+  return {
+    configured,
+    operation: {
+      kind: "none",
+      running: false,
+      phase: "Готов",
+      progress: 0,
+      message: "Операция не запущена",
+      command: null,
+      startedAt: null,
+      updatedAt: null,
+      finishedAt: null,
+      cancelRequested: false,
+    },
+    live: {
+      nativeSupported: null,
+      source: "none",
+      readAt: null,
+      circuit: { updatedAt: null },
+    },
+    lastAnalysis: null,
+    lastAction: null,
+    error: null,
+  };
 }
 
 export function initialState(): VehicleState {
@@ -33,6 +61,7 @@ export function initialState(): VehicleState {
     recording: { active: false, startedAt: null, samples: 0, lastSampleAt: null },
     fan: { speed: 0, until: null, total: 0, secondsLeft: 0, command: null, error: null },
     adaptationReset: { inProgress: false, lastAt: null, lastOk: null, lastMessage: null },
+    iac: initialIacState(),
     scanning: false,
     error: null,
     lastUpdate: Date.now(),
@@ -47,6 +76,7 @@ export class VehicleSessionCore {
   protected transport: Transport | null = null;
   protected elm: Elm327Client | null = null;
   protected adaptationResetPromise: Promise<AdaptationResetState> | null = null;
+  protected iacOperationPromise: Promise<unknown> | null = null;
   protected suspendPolling = false;
 
   private stateListeners = new Set<(state: VehicleState) => void>();
@@ -121,6 +151,12 @@ export class VehicleSessionCore {
   protected assertAdaptationResetIdle(): void {
     if (this.adaptationResetPromise || this.state.adaptationReset.inProgress) {
       throw new Error("Идёт сброс адаптаций — дождитесь завершения");
+    }
+  }
+
+  protected assertIacIdle(): void {
+    if (this.iacOperationPromise || this.state.iac?.operation.running) {
+      throw new Error("Идёт операция с РХХ — дождитесь завершения или отмените её");
     }
   }
 }

@@ -70,6 +70,140 @@ export interface AdaptationResetState {
   lastMessage: string | null;
 }
 
+export type IacOperationKind =
+  | "none"
+  | "analysis"
+  | "output-test"
+  | "target-test"
+  | "target-step"
+  | "adaptation-reset";
+
+export interface IacOperationState {
+  kind: IacOperationKind;
+  running: boolean;
+  phase: string;
+  progress: number;
+  message: string;
+  command: string | null;
+  startedAt: number | null;
+  updatedAt: number | null;
+  finishedAt: number | null;
+  cancelRequested: boolean;
+}
+
+export interface IacCircuitState {
+  present?: boolean;
+  memorized?: boolean;
+  openCircuit?: boolean;
+  shortToGround?: boolean;
+  shortToBattery?: boolean;
+  updatedAt?: number | null;
+}
+
+export interface IacLiveState {
+  /** null — поддержка ещё не проверялась на этой машине. */
+  nativeSupported: boolean | null;
+  source: "native" | "obd" | "none";
+  targetRpm?: number;
+  deltaRpm?: number;
+  duty?: number;
+  adaptation?: number;
+  integral?: number;
+  openSteps?: number;
+  closeSteps?: number;
+  idleActive?: boolean;
+  throttleReleased?: boolean;
+  acceleratedIdle?: boolean;
+  aftersalesCorrectionRpm?: number;
+  readAt?: number | null;
+  circuit: IacCircuitState;
+}
+
+export interface IacSample {
+  time: number;
+  source: "native" | "obd";
+  rpm?: number;
+  targetRpm?: number;
+  deltaRpm?: number;
+  duty?: number;
+  adaptation?: number;
+  integral?: number;
+  openSteps?: number;
+  closeSteps?: number;
+  idleActive?: boolean;
+  throttleReleased?: boolean;
+  acceleratedIdle?: boolean;
+  aftersalesCorrectionRpm?: number;
+  coolant?: number;
+  voltage?: number;
+  throttle?: number;
+  speed?: number;
+  map?: number;
+}
+
+export type IacFindingSeverity = "ok" | "info" | "warn" | "critical";
+
+export interface IacFinding {
+  severity: IacFindingSeverity;
+  title: string;
+  text: string;
+}
+
+export interface IacAnalysisStats {
+  samples: number;
+  nativeSamples: number;
+  rpmMean?: number;
+  targetRpmMean?: number;
+  deltaMean?: number;
+  deltaAbsMean?: number;
+  deltaStd?: number;
+  rpmMin?: number;
+  rpmMax?: number;
+  within25Share?: number;
+  within50Share?: number;
+  dropCount: number;
+  worstDropRpm?: number;
+  worstDropAt?: number;
+  oscillationCount: number;
+  dutyMean?: number;
+  dutyMin?: number;
+  dutyMax?: number;
+  adaptationMean?: number;
+  openStepsMean?: number;
+  closeStepsMean?: number;
+  voltageMean?: number;
+  coolantMean?: number;
+}
+
+export interface IacAnalysisResult {
+  startedAt: number;
+  finishedAt: number;
+  durationMs: number;
+  source: "native" | "obd";
+  valid: boolean;
+  invalidReason: string | null;
+  stats: IacAnalysisStats;
+  findings: IacFinding[];
+}
+
+export interface IacActionResult {
+  kind: Exclude<IacOperationKind, "none">;
+  startedAt: number;
+  finishedAt: number;
+  ok: boolean;
+  message: string;
+  details: string[];
+}
+
+export interface IacState {
+  configured: boolean;
+  operation: IacOperationState;
+  live: IacLiveState;
+  lastAnalysis: IacAnalysisResult | null;
+  lastAction: IacActionResult | null;
+  error: string | null;
+}
+
 export interface MonitorTest {
   key: string;
   name: string;
@@ -116,6 +250,7 @@ export interface VehicleState {
   recording: RecordingState;
   fan: FanState;
   adaptationReset: AdaptationResetState;
+  iac: IacState;
   scanning: boolean;
   error: string | null;
   lastUpdate: number;
@@ -169,6 +304,26 @@ export type FanAction =
       reason?: string;
     };
 
+export interface IacConfig {
+  /** Renault/Siemens KWP2000 native frames 21 AB/21 A9/21 A2/21 A1 доступны. */
+  native?: boolean;
+  /** ID выхода Vanne RR для сервиса 30 Output Control. */
+  outputId?: string;
+  /** Число циклов actuator test по умолчанию. */
+  outputCycles?: number;
+  /** Команды сервисной коррекции целевого холостого хода (3B D1 xx). */
+  idleIncrease?: string;
+  idleDecrease?: string;
+  /** Один шаг коррекции в об/мин по данным DDT. */
+  idleStepRpm?: number;
+  /** Точечный сброс обучения РХХ (для Sirius/EMS3132: 11 80). */
+  adaptationResetCommand?: string;
+  /** Ориентировочный нормальный диапазон RCO/заполнения РХХ на прогретом холостом ходу. */
+  normalDutyMin?: number;
+  normalDutyMax?: number;
+  nominalIdleRpm?: number;
+}
+
 export interface AdaptationResetConfig {
   /** Команды KWP2000/UDS в порядке отправки (для Renault Sirius 32: ["11 FF"]). */
   commands: string[];
@@ -197,6 +352,8 @@ export interface EcuProfile {
   vinCommands?: string[];
   /** Команды сброса адаптаций. Без этого блока функция в профиле недоступна. */
   adaptationReset?: AdaptationResetConfig;
+  /** Данные для подробной диагностики РХХ/регулятора холостого хода. */
+  iac?: IacConfig;
   fan: {
     low: FanAction;
     high: FanAction;

@@ -1,0 +1,153 @@
+import { $, escapeHtml, num } from "../dom.js";
+import { currentProfile } from "../profile-utils.js";
+import { app } from "../store.js";
+
+function value(id, text, cls = "") {
+  const el = $(id);
+  if (!el) return;
+  el.textContent = text;
+  el.closest(".iac-metric")?.classList.remove("good", "warn", "bad");
+  if (cls) el.closest(".iac-metric")?.classList.add(cls);
+}
+
+function pct(value) {
+  return value === undefined || value === null ? "—" : `${num(value * 100, 0)}%`;
+}
+
+function timeAgo(ts) {
+  if (!ts) return "";
+  const seconds = Math.max(0, Math.round((Date.now() - ts) / 1000));
+  if (seconds < 5) return "только что";
+  if (seconds < 60) return `${seconds} с назад`;
+  return `${Math.round(seconds / 60)} мин назад`;
+}
+
+function metricClass(value, warnLow, warnHigh, invert = false) {
+  if (value === undefined || value === null || !Number.isFinite(Number(value))) return "";
+  const bad = invert ? Number(value) < warnLow : Number(value) > warnHigh;
+  if (bad) return "bad";
+  return "good";
+}
+
+function findingHtml(finding) {
+  return `<div class="iac-finding ${escapeHtml(finding.severity)}"><b>${escapeHtml(finding.title)}</b><p>${escapeHtml(finding.text)}</p></div>`;
+}
+
+function renderAnalysis(analysis) {
+  const stats = analysis.stats || {};
+  const rows = [
+    ["Стабильность ±25", pct(stats.within25Share)],
+    ["Провалы", String(stats.dropCount ?? 0)],
+    ["Средняя ошибка", stats.deltaMean === undefined ? "—" : `${num(stats.deltaMean, 0)} об/мин`],
+    ["Средний RCO", stats.dutyMean === undefined ? "—" : `${num(stats.dutyMean, 1)} %`],
+    ["Обучение", stats.adaptationMean === undefined ? "—" : `${num(stats.adaptationMean, 1)} %`],
+    ["Обороты min/max", `${num(stats.rpmMin, 0)} / ${num(stats.rpmMax, 0)}`],
+    ["Колебания", String(stats.oscillationCount ?? 0)],
+    ["Точек", `${stats.samples ?? 0} (${analysis.source === "native" ? "native" : "OBD"})`],
+  ];
+  const summary = rows.map(([name, val]) => `<div><span>${escapeHtml(name)}</span><b>${escapeHtml(val)}</b></div>`).join("");
+  const findings = (analysis.findings || []).map(findingHtml).join("");
+  return `
+    ${analysis.valid === false ? `<div class="iac-finding warn"><b>Анализ ограничен</b><p>${escapeHtml(analysis.invalidReason || "")}</p></div>` : ""}
+    <div class="iac-summary">${summary}</div>
+    <div class="iac-findings">${findings}</div>
+  `;
+}
+
+function renderAction(action) {
+  const details = (action.details || []).map((item) => `<div class="iac-finding info"><p>${escapeHtml(item)}</p></div>`).join("");
+  return `
+    <div class="iac-finding ${action.ok ? "ok" : "critical"}"><b>${escapeHtml(action.message)}</b><p>${new Date(action.finishedAt).toLocaleTimeString("ru-RU", { hour12: false })}</p></div>
+    ${details ? `<div class="iac-findings" style="margin-top:7px">${details}</div>` : ""}
+  `;
+}
+
+export function renderIac() {
+  const card = $("iac-card");
+  if (!card) return;
+  const iac = app.state.iac || {};
+  const live = iac.live || { circuit: {} };
+  const operation = iac.operation || {};
+  const profile = currentProfile();
+  const configured = Boolean(profile?.iac?.native || iac.configured);
+
+  const badge = $("iac-badge");
+  if (!configured) {
+    badge.textContent = "только OBD-анализ";
+    badge.className = "iac-badge obd";
+  } else if (live.nativeSupported === false) {
+    badge.textContent = "native не отвечает";
+    badge.className = "iac-badge obd";
+  } else {
+    badge.textContent = "Sirius/EMS native";
+    badge.className = "iac-badge native";
+  }
+
+  $("iac-support-note").textContent = configured
+    ? "Sirius/EMS3132: читаются заводские рамки 21 AB/21 A9/21 A2/21 A1. Actuator test ID 83h; точечный сброс обучения RR — 11 80."
+    : "Для этого профиля нет заводских команд РХХ. Доступен пассивный анализ оборотов по стандартным OBD PID, но без RCO, обучения и actuator test.";
+
+  value("iac-target", live.targetRpm === undefined ? "—" : num(live.targetRpm, 0));
+  const delta = live.deltaRpm;
+  value("iac-delta", delta === undefined ? "—" : `${delta > 0 ? "+" : ""}${num(delta, 0)}`,
+    delta === undefined ? "" : Math.abs(delta) <= 25 ? "good" : Math.abs(delta) <= 60 ? "warn" : "bad");
+  value("iac-duty", live.duty === undefined ? "—" : num(live.duty, 1), metricClass(live.duty, 0, 22));
+  value("iac-adaptation", live.adaptation === undefined ? "—" : num(live.adaptation, 1),
+    live.adaptation === undefined ? "" : Math.abs(live.adaptation) < 4 ? "good" : Math.abs(live.adaptation) < 8 ? "warn" : "bad");
+  value("iac-open-steps", live.openSteps === undefined ? "—" : num(live.openSteps, 0));
+  value("iac-close-steps", live.closeSteps === undefined ? "—" : num(live.closeSteps, 0));
+  value("iac-active", live.idleActive === undefined ? "—" : live.idleActive ? "активна" : "неактивна", live.idleActive ? "good" : "");
+  value("iac-correction", live.aftersalesCorrectionRpm === undefined ? "—" : num(live.aftersalesCorrectionRpm, 0));
+
+  const labels = {
+    present: "неисправность",
+    openCircuit: "обрыв",
+    shortToGround: "КЗ на массу",
+    shortToBattery: "КЗ на +",
+    memorized: "в памяти",
+  };
+  for (const [key, label] of Object.entries(labels)) {
+    const el = document.querySelector(`[data-circuit="${key}"]`);
+    if (!el) continue;
+    const val = live.circuit?.[key];
+    el.textContent = `${label} ${val === undefined ? "—" : val ? "да" : "нет"}`;
+    el.classList.toggle("bad", val === true);
+    el.classList.toggle("ok", val === false);
+  }
+
+  const opBox = $("iac-operation");
+  opBox.hidden = !operation.running && !operation.finishedAt;
+  const names = {
+    analysis: "Пассивный анализ РХХ",
+    "output-test": "Actuator test РХХ",
+    "target-test": "Активный тест реакции РХХ",
+    "target-step": "Сервисная коррекция ХХ",
+    "adaptation-reset": "Сброс обучения РХХ",
+  };
+  $("iac-op-title").textContent = names[operation.kind] || "Операция РХХ";
+  $("iac-op-time").textContent = operation.startedAt
+    ? `${Math.max(0, Math.round(((operation.finishedAt || Date.now()) - operation.startedAt) / 1000))} с`
+    : "";
+  $("iac-progress-bar").style.width = `${Math.round((operation.progress || 0) * 100)}%`;
+  $("iac-op-message").textContent = operation.message || "";
+  $("iac-op-command").textContent = operation.command ? `Команда: ${operation.command}` : "";
+  $("btn-iac-cancel").hidden = !operation.running;
+
+  const busy = Boolean(operation.running);
+  const blocked = !app.state.connected || busy || Boolean(app.state.fan?.speed) || Boolean(app.state.scanning) || Boolean(app.state.adaptationReset?.inProgress);
+  $("btn-iac-analysis").disabled = blocked;
+  $("btn-iac-output-test").disabled = blocked || !configured;
+  $("btn-iac-target-test").disabled = blocked || !configured;
+  $("btn-iac-increase").disabled = blocked || !configured;
+  $("btn-iac-decrease").disabled = blocked || !configured;
+  $("btn-iac-reset").disabled = blocked || !configured;
+
+  const result = $("iac-result");
+  if (iac.lastAnalysis) {
+    result.innerHTML = renderAnalysis(iac.lastAnalysis);
+  } else if (iac.lastAction) {
+    result.innerHTML = renderAction(iac.lastAction);
+  } else {
+    result.innerHTML = `<div class="iac-result-empty">Анализ ещё не выполнялся. Для жалобы на провалы запустите «Полный анализ РХХ» на прогретом работающем двигателе. ${live.readAt ? `Последние live-данные: ${timeAgo(live.readAt)}.` : ""}</div>`;
+  }
+}

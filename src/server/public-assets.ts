@@ -51,6 +51,9 @@ import asset49 from "../../public/js/render/profiles.js" with { type: "text" };
 import asset50 from "../../public/js/render.js" with { type: "text" };
 import asset51 from "../../public/js/store.js" with { type: "text" };
 import asset52 from "../../public/js/websocket.js" with { type: "text" };
+import asset53 from "../../public/css/iac.css" with { type: "text" };
+import asset54 from "../../public/js/actions/iac.js" with { type: "text" };
+import asset55 from "../../public/js/render/iac.js" with { type: "text" };
 
 export const PUBLIC_ASSETS: Record<string, { body: string; type: string }> = {
   "/index.html": { body: INDEX_HTML, type: "text/html; charset=utf-8" },
@@ -106,5 +109,8 @@ export const PUBLIC_ASSETS: Record<string, { body: string; type: string }> = {
   "/js/render.js": { body: asset50 as unknown as string, type: "text/javascript; charset=utf-8" },
   "/js/store.js": { body: asset51 as unknown as string, type: "text/javascript; charset=utf-8" },
   "/js/websocket.js": { body: asset52 as unknown as string, type: "text/javascript; charset=utf-8" },
+  "/css/iac.css": { body: asset53 as unknown as string, type: "text/css; charset=utf-8" },
+  "/js/actions/iac.js": { body: asset54 as unknown as string, type: "text/javascript; charset=utf-8" },
+  "/js/render/iac.js": { body: asset55 as unknown as string, type: "text/javascript; charset=utf-8" },
   "/": { body: INDEX_HTML, type: "text/html; charset=utf-8" },
 };

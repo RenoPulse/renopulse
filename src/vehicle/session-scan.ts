@@ -11,6 +11,7 @@ import { VehicleAdaptations } from "./session-adaptations";
 export class VehicleScan extends VehicleAdaptations {
   async scanAddresses(): Promise<{ address: string; name: string; answered: boolean }[]> {
     this.assertAdaptationResetIdle();
+    this.assertIacIdle();
     const elm = this.requireElm();
     const profile = this.profile;
     if (!profile) throw new Error("Профиль не выбран");

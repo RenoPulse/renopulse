@@ -1,0 +1,866 @@
+import {
+  isNegativeResponse,
+  payloadBytes,
+  spacedHex,
+  type Elm327Client,
+  type ElmResult,
+} from "../obd/elm327";
+import type {
+  IacActionResult,
+  IacAnalysisResult,
+  IacConfig,
+  IacLiveState,
+  IacOperationKind,
+  IacSample,
+} from "../types";
+import { bytesToHex, clamp, hexByte, normalizeHex, round, sleep } from "../util";
+import { analyzeIacSamples } from "./iac-metrics";
+import { VehicleFan } from "./session-fan";
+import { findResponse, negativeResponseCode, nrcText, serviceResponseBytes } from "./session-helpers";
+
+interface IacRunControl {
+  readonly cancelRequested: boolean;
+  throwIfCancelled(): void;
+  progress(value: number, phase: string, message?: string): void;
+  pause(ms: number): Promise<void>;
+}
+
+interface IacRunOutcome {
+  message: string;
+  details?: string[];
+}
+
+const ANALYSIS_MAX_SAMPLES = 12_000;
+const OUTPUT_STATUS_TEXT: Record<number, string> = {
+  1: "выполняется",
+  2: "завершён",
+  17: "остановлен вручную",
+};
+
+function positiveService(result: ElmResult, service: number): number[] {
+  const bytes = serviceResponseBytes(result, service);
+  if (bytes[0] === 0x7f && bytes[1] === service) {
+    throw new Error(`ЭБУ отклонил команду: ${nrcText(bytes[2])}`);
+  }
+  if (!result.ok) throw new Error(result.error ?? "нет ответа от ЭБУ");
+  const expected = (service + 0x40) & 0xff;
+  if (bytes[0] !== expected) {
+    throw new Error(
+      `Неожиданный ответ ЭБУ: ${spacedHex(result.hex).toUpperCase() || result.raw || "пусто"} (ожидался ${hexByte(expected)})`,
+    );
+  }
+  return bytes;
+}
+
+function bit(data: number[], firstByte: number, bitOffset: number): boolean | undefined {
+  // DDT FirstByte считается от SID и 1-based: byte 3 = первый байт после 61 xx.
+  const index = firstByte - 3;
+  const value = data[index];
+  if (value === undefined) return undefined;
+  return ((value >> bitOffset) & 1) !== 0;
+}
+
+function u16(data: number[], index: number): number | undefined {
+  const high = data[index];
+  const low = data[index + 1];
+  if (high === undefined || low === undefined) return undefined;
+  return high * 256 + low;
+}
+
+function s8(value: number | undefined): number | undefined {
+  if (value === undefined) return undefined;
+  return value >= 0x80 ? value - 0x100 : value;
+}
+
+function mean(values: number[]): number | undefined {
+  const valid = values.filter((value) => Number.isFinite(value));
+  if (!valid.length) return undefined;
+  return valid.reduce((sum, value) => sum + value, 0) / valid.length;
+}
+
+export class VehicleIac extends VehicleFan {
+  protected iacSamples: IacSample[] = [];
+  private iacNativePollCounter = 0;
+
+  iacCsv(): string {
+    if (!this.iacSamples.length) return "";
+    const header = [
+      "timestamp_iso",
+      "timestamp_ms",
+      "source",
+      "rpm",
+      "target_rpm",
+      "delta_rpm",
+      "iac_duty_percent",
+      "iac_adaptation_percent",
+      "iac_integral_raw",
+      "iac_open_steps",
+      "iac_close_steps",
+      "idle_active",
+      "throttle_released",
+      "accelerated_idle",
+      "aftersales_correction_rpm",
+      "coolant_c",
+      "voltage_v",
+      "throttle",
+      "speed_kmh",
+      "map",
+    ].join(",");
+    const rows = this.iacSamples.map((sample) =>
+      [
+        new Date(sample.time).toISOString(),
+        sample.time,
+        sample.source,
+        sample.rpm ?? "",
+        sample.targetRpm ?? "",
+        sample.deltaRpm ?? "",
+        sample.duty ?? "",
+        sample.adaptation ?? "",
+        sample.integral ?? "",
+        sample.openSteps ?? "",
+        sample.closeSteps ?? "",
+        sample.idleActive === undefined ? "" : sample.idleActive ? 1 : 0,
+        sample.throttleReleased === undefined ? "" : sample.throttleReleased ? 1 : 0,
+        sample.acceleratedIdle === undefined ? "" : sample.acceleratedIdle ? 1 : 0,
+        sample.aftersalesCorrectionRpm ?? "",
+        sample.coolant ?? "",
+        sample.voltage ?? "",
+        sample.throttle ?? "",
+        sample.speed ?? "",
+        sample.map ?? "",
+      ].join(","),
+    );
+    return `${header}\r\n${rows.join("\r\n")}\r\n`;
+  }
+
+  startIacAnalysis(options: { seconds?: number } = {}): void {
+    this.assertIacOperationAllowed();
+    const seconds = clamp(Math.round(options.seconds ?? 30), 10, 120);
+    this.launchIacOperation("analysis", null, async (control) => {
+      const result = await this.runIacAnalysis(seconds, control);
+      return { message: result.valid ? "Пассивный анализ РХХ завершён" : "Анализ остановлен: недостаточно валидных данных" };
+    });
+  }
+
+  startIacOutputTest(options: { cycles?: number; confirm?: boolean }): void {
+    if (options.confirm !== true) throw new Error("Тест РХХ требует явного подтверждения пользователя");
+    const config = this.requireIacConfig();
+    const outputId = normalizeHex(config.outputId ?? "");
+    if (!outputId) throw new Error("В профиле не задан ID Output Control для РХХ");
+    this.assertIacOperationAllowed();
+    const cycles = clamp(Math.round(options.cycles ?? config.outputCycles ?? 6), 1, 20);
+    this.launchIacOperation("output-test", `30 ${outputId} 00 ${hexByte(cycles)}`, async (control) =>
+      this.runIacOutputTest(outputId, cycles, control),
+    );
+  }
+
+  startIacTargetTest(options: { steps?: number; confirm?: boolean }): void {
+    if (options.confirm !== true) throw new Error("Активный тест РХХ требует явного подтверждения пользователя");
+    const config = this.requireIacConfig();
+    if (!config.idleIncrease || !config.idleDecrease) {
+      throw new Error("В профиле не настроены команды коррекции целевого холостого хода");
+    }
+    this.assertIacOperationAllowed();
+    const steps = clamp(Math.round(options.steps ?? 2), 1, 3);
+    this.launchIacOperation("target-test", `${config.idleIncrease} ×${steps}`, async (control) =>
+      this.runIacTargetTest(config, steps, control),
+    );
+  }
+
+  startIacTargetStep(options: { direction?: "increase" | "decrease"; confirm?: boolean }): void {
+    if (options.confirm !== true) throw new Error("Изменение коррекции холостого хода требует подтверждения пользователя");
+    const config = this.requireIacConfig();
+    const direction = options.direction === "decrease" ? "decrease" : "increase";
+    const command = direction === "increase" ? config.idleIncrease : config.idleDecrease;
+    if (!command) throw new Error("В профиле не настроена команда коррекции холостого хода");
+    this.assertIacOperationAllowed();
+    this.launchIacOperation("target-step", command, async (control) =>
+      this.runIacTargetStep(config, direction, control),
+    );
+  }
+
+  resetIacAdaptation(options: { confirm?: boolean }): void {
+    if (options.confirm !== true) throw new Error("Сброс обучения РХХ требует явного подтверждения пользователя");
+    const config = this.requireIacConfig();
+    const command = config.adaptationResetCommand;
+    if (!command) throw new Error("В профиле не задана команда точечного сброса обучения РХХ");
+    this.assertIacOperationAllowed();
+    this.launchIacOperation("adaptation-reset", command, async (control) =>
+      this.runIacAdaptationReset(command, control),
+    );
+  }
+
+  cancelIacOperation(): void {
+    const operation = this.state.iac.operation;
+    if (!operation.running) return;
+    operation.cancelRequested = true;
+    operation.phase = "Отмена";
+    operation.message = "Отмена запрошена — жду завершения текущей команды ELM327";
+    operation.updatedAt = Date.now();
+    this.emitState();
+    this.log("warn", `Отмена операции РХХ «${operation.kind}» запрошена`);
+  }
+
+  protected assertIacOperationAllowed(): void {
+    this.requireElm();
+    if (!this.state.connected || this.state.connecting) throw new Error("Сначала подключитесь к автомобилю");
+    this.assertAdaptationResetIdle();
+    this.assertIacIdle();
+    if (this.state.scanning) throw new Error("Дождитесь завершения поиска ЭБУ");
+    if (this.state.fan.speed || this.activeFanAction || this.stoppingFanPromise) {
+      throw new Error("Сначала остановите тест вентилятора");
+    }
+  }
+
+  protected requireIacConfig(): IacConfig {
+    const config = this.profile?.iac;
+    if (!config?.native) {
+      throw new Error(`Для профиля «${this.profile?.name ?? "—"}» заводские команды РХХ не настроены`);
+    }
+    return config;
+  }
+
+  private launchIacOperation(
+    kind: Exclude<IacOperationKind, "none">,
+    command: string | null,
+    runner: (control: IacRunControl) => Promise<IacRunOutcome>,
+  ): void {
+    const startedAt = Date.now();
+    this.state.iac.error = null;
+    this.state.iac.operation = {
+      kind,
+      running: true,
+      phase: "Подготовка",
+      progress: 0,
+      message: "Проверка условий и диагностической сессии",
+      command,
+      startedAt,
+      updatedAt: startedAt,
+      finishedAt: null,
+      cancelRequested: false,
+    };
+    this.emitState();
+
+    const control = {
+      get cancelRequested() {
+        return thisState().cancelRequested;
+      },
+      throwIfCancelled: () => {
+        if (thisState().cancelRequested) throw new Error("Операция отменена пользователем");
+      },
+      progress: (value: number, phase: string, message?: string) => {
+        if (!this.state.iac.operation.running) return;
+        this.state.iac.operation.progress = clamp(value, 0, 1);
+        this.state.iac.operation.phase = phase;
+        if (message !== undefined) this.state.iac.operation.message = message;
+        this.state.iac.operation.updatedAt = Date.now();
+        this.emitState();
+      },
+      pause: async (ms: number) => {
+        const deadline = Date.now() + ms;
+        while (Date.now() < deadline) {
+          control.throwIfCancelled();
+          await sleep(Math.min(100, deadline - Date.now()));
+        }
+      },
+    } satisfies IacRunControl;
+    const thisState = () => this.state.iac.operation;
+
+    const task = (async (): Promise<void> => {
+      let outcome: IacRunOutcome | null = null;
+      let error: Error | null = null;
+      this.suspendPolling = true;
+      try {
+        outcome = await runner(control);
+      } catch (caught) {
+        error = caught instanceof Error ? caught : new Error(String(caught));
+      } finally {
+        this.suspendPolling = false;
+      }
+
+      const finishedAt = Date.now();
+      const cancelled = this.state.iac.operation.cancelRequested;
+      const ok = !error && !cancelled;
+      const message = error?.message ?? outcome?.message ?? "Операция завершена";
+      const finalKind = kind;
+      if (finalKind !== "analysis") {
+        const action: IacActionResult = {
+          kind: finalKind,
+          startedAt,
+          finishedAt,
+          ok,
+          message,
+          details: outcome?.details ?? [],
+        };
+        this.state.iac.lastAction = action;
+      }
+      this.state.iac.operation = {
+        ...this.state.iac.operation,
+        running: false,
+        phase: ok ? "Готово" : cancelled ? "Отменено" : "Ошибка",
+        progress: ok ? 1 : this.state.iac.operation.progress,
+        message,
+        finishedAt,
+        updatedAt: finishedAt,
+      };
+      if (!ok) this.state.iac.error = message;
+      this.log(ok ? "ok" : cancelled ? "warn" : "error", `РХХ/${finalKind}: ${message}`);
+      for (const detail of outcome?.details ?? []) this.log("info", `РХХ: ${detail}`);
+      this.emitState();
+    })();
+
+    this.iacOperationPromise = task;
+    void task.finally(() => {
+      if (this.iacOperationPromise === task) this.iacOperationPromise = null;
+    });
+  }
+
+  private async ensureReadyForIac(elm: Elm327Client): Promise<void> {
+    if (!(await this.ensureSession(elm))) {
+      throw new Error("ЭБУ не отвечает: не удалось восстановить диагностическую сессию K-line");
+    }
+  }
+
+  private async readNativeData(
+    elm: Elm327Client,
+    command: string,
+    lid: number,
+    timeoutMs = 1800,
+  ): Promise<number[] | null> {
+    const result = await elm.command(command, { timeoutMs, quiet: true });
+    if (!result.ok || isNegativeResponse(result)) return null;
+    const bytes = payloadBytes(result);
+    const index = findResponse(bytes, 0x61, lid);
+    if (index < 0) return null;
+    return bytes.slice(index + 2);
+  }
+
+  /** Точное декодирование Trame 12 / 21 AB Sirius32-EMS3132 из DDT2000. */
+  protected async readIacNativeSnapshot(
+    elm: Elm327Client,
+    timeoutMs = 1800,
+  ): Promise<IacSample | null> {
+    const data = await this.readNativeData(elm, "21 AB", 0xab, timeoutMs);
+    if (!data || data.length < 10) return null;
+    const rpm = u16(data, 0);
+    const targetRpm = u16(data, 2);
+    const integral = data[4];
+    const adaptationRaw = s8(data[5]);
+    const dutyRaw = data[6];
+    const correctionRaw = data[7];
+    const sample: IacSample = {
+      time: Date.now(),
+      source: "native",
+      rpm,
+      targetRpm,
+      deltaRpm: rpm !== undefined && targetRpm !== undefined ? rpm - targetRpm : undefined,
+      integral,
+      adaptation: adaptationRaw === undefined ? undefined : round(adaptationRaw * 0.392, 2),
+      duty: dutyRaw === undefined ? undefined : round(dutyRaw * 0.392, 2),
+      aftersalesCorrectionRpm: correctionRaw === undefined ? undefined : correctionRaw * 16,
+      openSteps: data[8],
+      closeSteps: data[9],
+    };
+    this.applyIacSample(sample);
+    this.state.iac.live.nativeSupported = true;
+    return sample;
+  }
+
+  /** Trame 10 / 21 A9: RPM, напряжение, давление, дроссель и температуры. */
+  private async readIacEngineSnapshot(elm: Elm327Client): Promise<Partial<IacSample> | null> {
+    const data = await this.readNativeData(elm, "21 A9", 0xa9, 1800);
+    if (!data || data.length < 10) return null;
+    return {
+      rpm: u16(data, 0),
+      voltage: data[2] === undefined ? undefined : round(data[2] * 0.032 + 8, 2),
+      map: data[3] === undefined ? undefined : round(data[3] * 3.7 + 103, 1),
+      throttle: data[4] === undefined ? undefined : round(data[4] * 0.4, 1),
+      coolant: data[5] === undefined ? undefined : round(data[5] * 0.625 - 40, 1),
+      speed: data[9],
+    };
+  }
+
+  /** Trame 03 / 21 A2: состояние регулятора и педали. */
+  private async readIacFlags(elm: Elm327Client): Promise<Partial<IacSample> | null> {
+    const data = await this.readNativeData(elm, "21 A2", 0xa2, 1600);
+    if (!data || data.length < 3) return null;
+    return {
+      throttleReleased: bit(data, 3, 2),
+      acceleratedIdle: bit(data, 4, 2),
+      idleActive: bit(data, 5, 1),
+    };
+  }
+
+  /** Trame 02 / 21 A1: электрические неисправности выхода регулятора холостого хода. */
+  private async readIacOutputFaults(elm: Elm327Client): Promise<boolean> {
+    const data = await this.readNativeData(elm, "21 A1", 0xa1, 1800);
+    if (!data || data.length < 20) return false;
+    const circuit = this.state.iac.live.circuit;
+    const shortBattery = bit(data, 18, 0);
+    const shortGround = bit(data, 19, 0);
+    const openCircuit = bit(data, 20, 0);
+    const present = bit(data, 21, 0);
+    const memorized = bit(data, 22, 0);
+    if (shortBattery !== undefined) circuit.shortToBattery = shortBattery;
+    if (shortGround !== undefined) circuit.shortToGround = shortGround;
+    if (openCircuit !== undefined) circuit.openCircuit = openCircuit;
+    if (present !== undefined) circuit.present = present;
+    if (memorized !== undefined) circuit.memorized = memorized;
+    circuit.updatedAt = Date.now();
+    return true;
+  }
+
+  private applyIacSample(sample: IacSample): void {
+    const live = this.state.iac.live;
+    live.source = sample.source;
+    live.readAt = sample.time;
+    if (sample.targetRpm !== undefined) live.targetRpm = round(sample.targetRpm, 1);
+    if (sample.deltaRpm !== undefined) live.deltaRpm = round(sample.deltaRpm, 1);
+    if (sample.duty !== undefined) live.duty = round(sample.duty, 2);
+    if (sample.adaptation !== undefined) live.adaptation = round(sample.adaptation, 2);
+    if (sample.integral !== undefined) live.integral = sample.integral;
+    if (sample.openSteps !== undefined) live.openSteps = sample.openSteps;
+    if (sample.closeSteps !== undefined) live.closeSteps = sample.closeSteps;
+    if (sample.idleActive !== undefined) live.idleActive = sample.idleActive;
+    if (sample.throttleReleased !== undefined) live.throttleReleased = sample.throttleReleased;
+    if (sample.acceleratedIdle !== undefined) live.acceleratedIdle = sample.acceleratedIdle;
+    if (sample.aftersalesCorrectionRpm !== undefined) {
+      live.aftersalesCorrectionRpm = sample.aftersalesCorrectionRpm;
+    }
+
+    if (sample.rpm !== undefined) this.state.live.rpm = round(sample.rpm, 1);
+    if (sample.coolant !== undefined) this.state.live.coolant = round(sample.coolant, 1);
+    if (sample.voltage !== undefined) this.state.live.voltage = round(sample.voltage, 2);
+    if (sample.throttle !== undefined) this.state.live.throttle = round(sample.throttle, 1);
+    if (sample.speed !== undefined) this.state.live.speed = round(sample.speed, 1);
+    if (sample.map !== undefined) this.state.live.map = round(sample.map, 1);
+  }
+
+  /** Лёгкое обновление РХХ в фоновом цикле опроса, независимо от запущенного анализа. */
+  protected async pollIacNativeLive(elm: Elm327Client): Promise<void> {
+    if (!this.profile?.iac?.native || this.state.scanning) return;
+    const counter = ++this.iacNativePollCounter;
+    const sample = await this.readIacNativeSnapshot(elm, 1400).catch(() => null);
+    if (!sample) {
+      if (this.state.iac.live.nativeSupported === null) this.state.iac.live.nativeSupported = false;
+      return;
+    }
+    this.state.iac.live.nativeSupported = true;
+
+    // Вспомогательные рамки читаем реже, чтобы не забивать медленную K-line.
+    try {
+      if (counter % 4 === 1) {
+        const engine = await this.readIacEngineSnapshot(elm);
+        if (engine) {
+          const merged: IacSample = { ...sample, ...engine, time: Date.now() };
+          this.applyIacSample(merged);
+          Object.assign(sample, engine);
+        }
+      }
+      if (counter % 6 === 2) {
+        const flags = await this.readIacFlags(elm);
+        if (flags) {
+          const merged: IacSample = { ...sample, ...flags, time: Date.now() };
+          this.applyIacSample(merged);
+          Object.assign(sample, flags);
+        }
+      }
+      if (counter % 10 === 3) await this.readIacOutputFaults(elm);
+    } catch {
+      // Фоновый опрос не должен ронять соединение из-за одной неудачной рамки.
+    }
+  }
+
+  private async readObdSample(elm: Elm327Client): Promise<IacSample | null> {
+    const rpm = await this.readPidNow(elm, "0C");
+    if (rpm === undefined) return null;
+    const sample: IacSample = { time: Date.now(), source: "obd", rpm };
+    // Стандартный OBD не знает целевых оборотов и положения РХХ. Для оценки
+    // используем типовую цель профиля, но явно помечаем это в интерфейсе.
+    const nominal = this.profile?.iac?.nominalIdleRpm ?? 750;
+    sample.targetRpm = nominal;
+    sample.deltaRpm = rpm - nominal;
+    this.applyIacSample(sample);
+    return sample;
+  }
+
+  private async enrichSample(elm: Elm327Client, sample: IacSample, counter: number): Promise<IacSample> {
+    try {
+      if (sample.source === "native") {
+        if (counter % 5 === 0) {
+          const engine = await this.readIacEngineSnapshot(elm);
+          if (engine) Object.assign(sample, engine);
+        }
+        if (counter % 7 === 0) {
+          const flags = await this.readIacFlags(elm);
+          if (flags) Object.assign(sample, flags);
+        }
+        if (counter % 15 === 0) await this.readIacOutputFaults(elm);
+      } else if (counter % 5 === 0) {
+        const [coolant, voltage, throttle, speed, map] = await Promise.all([
+          this.readPidNow(elm, "05"),
+          this.readAdapterVoltageNow(elm).then((value) => value ?? undefined),
+          this.readPidNow(elm, "11"),
+          this.readPidNow(elm, "0D"),
+          this.readPidNow(elm, "0B"),
+        ]);
+        // Важно: readPidNow выполняется через один сериализованный ELM-клиент,
+        // поэтому Promise.all здесь не создаёт параллельного обмена по K-line.
+        if (coolant !== undefined) sample.coolant = coolant;
+        if (voltage !== undefined) sample.voltage = voltage;
+        if (throttle !== undefined) sample.throttle = throttle;
+        if (speed !== undefined) sample.speed = speed;
+        if (map !== undefined) sample.map = map;
+      }
+    } catch {
+      // Вспомогательные значения не должны обрывать основной анализ.
+    }
+    this.applyIacSample(sample);
+    return sample;
+  }
+
+  private async collectIacSamples(
+    elm: Elm327Client,
+    seconds: number,
+    control: IacRunControl,
+    phase: string,
+    progressBase: number,
+    progressSpan: number,
+  ): Promise<IacSample[]> {
+    const startedAt = Date.now();
+    const deadline = startedAt + seconds * 1000;
+    const out: IacSample[] = [];
+    const useNative = Boolean(this.profile?.iac?.native);
+    let counter = 0;
+
+    while (Date.now() < deadline) {
+      control.throwIfCancelled();
+      counter++;
+      const cycleStarted = Date.now();
+      let sample = useNative
+        ? await this.readIacNativeSnapshot(elm, 1500).catch(() => null)
+        : null;
+      if (!sample) sample = await this.readObdSample(elm).catch(() => null);
+      if (sample) {
+        sample = await this.enrichSample(elm, sample, counter);
+        out.push(sample);
+        this.iacSamples.push(sample);
+        if (this.iacSamples.length > ANALYSIS_MAX_SAMPLES) {
+          this.iacSamples.splice(0, this.iacSamples.length - ANALYSIS_MAX_SAMPLES);
+        }
+      }
+      const elapsed = Date.now() - startedAt;
+      control.progress(
+        progressBase + progressSpan * clamp(elapsed / (seconds * 1000), 0, 1),
+        phase,
+        `${phase}: ${Math.max(0, Math.ceil((deadline - Date.now()) / 1000))} с`,
+      );
+      this.emitState();
+      const wait = Math.max(30, 190 - (Date.now() - cycleStarted));
+      await control.pause(Math.min(wait, Math.max(0, deadline - Date.now())));
+    }
+    return out;
+  }
+
+  private async setDemoEngine(elm: Elm327Client, running: boolean): Promise<void> {
+    if (!this.state.demo) return;
+    await elm.command(running ? "ATRPENGINEON" : "ATRPENGINEOFF", {
+      timeoutMs: 1200,
+      quiet: true,
+    }).catch(() => undefined);
+  }
+
+  private async runIacAnalysis(seconds: number, control: IacRunControl): Promise<IacAnalysisResult> {
+    const elm = this.requireElm();
+    control.progress(0.02, "Подготовка", "Проверка диагностической сессии");
+    await this.ensureReadyForIac(elm);
+    control.throwIfCancelled();
+
+    const demoEngine = this.state.demo;
+    if (demoEngine) await this.setDemoEngine(elm, true);
+    try {
+      this.iacSamples = [];
+      const startedAt = Date.now();
+      const samples = await this.collectIacSamples(elm, seconds, control, "Пассивный анализ", 0.05, 0.9);
+      const finishedAt = Date.now();
+      const result = analyzeIacSamples(samples, startedAt, finishedAt, {
+        normalDutyMin: this.profile?.iac?.normalDutyMin,
+        normalDutyMax: this.profile?.iac?.normalDutyMax,
+        nominalIdleRpm: this.profile?.iac?.nominalIdleRpm,
+      });
+      this.state.iac.lastAnalysis = result;
+      control.progress(1, "Готово", result.valid ? "Анализ завершён" : "Анализ завершён с ограничениями");
+      return result;
+    } finally {
+      if (demoEngine) await this.setDemoEngine(elm, false);
+    }
+  }
+
+  private async readRpmForSafety(elm: Elm327Client): Promise<number | undefined> {
+    if (this.profile?.iac?.native) {
+      const native = await this.readIacNativeSnapshot(elm, 1600).catch(() => null);
+      if (native?.rpm !== undefined) return native.rpm;
+    }
+    return this.readPidNow(elm, "0C");
+  }
+
+  private async runIacOutputTest(
+    outputId: string,
+    cycles: number,
+    control: IacRunControl,
+  ): Promise<IacRunOutcome> {
+    const elm = this.requireElm();
+    control.progress(0.04, "Проверка безопасности", "Проверяю, что двигатель заглушён");
+    await this.ensureReadyForIac(elm);
+
+    const rpm = await this.readRpmForSafety(elm);
+    if (rpm !== undefined && rpm > 300) {
+      throw new Error(`Двигатель работает (${Math.round(rpm)} об/мин). Actuator test РХХ выполняется только при включённом зажигании и заглушённом двигателе.`);
+    }
+    const before = this.profile?.iac?.native
+      ? await this.readIacNativeSnapshot(elm, 1500).catch(() => null)
+      : null;
+    control.throwIfCancelled();
+
+    const startCommand = `30 ${outputId} 00 ${hexByte(cycles)}`;
+    const statusCommand = `30 ${outputId} 01 00`;
+    const stopCommand = `30 ${outputId} 11 00`;
+    let terminalError: Error | null = null;
+    let started = false;
+    let lastStatus: number | undefined;
+    const details: string[] = [];
+
+    try {
+      control.progress(0.18, "Запуск actuator test", startCommand);
+      const startResult = await elm.command(startCommand, { timeoutMs: 6000 });
+      const startBytes = positiveService(startResult, 0x30);
+      if (startBytes[1] !== parseInt(outputId, 16)) {
+        details.push(`Предупреждение: в ответе ID ${hexByte(startBytes[1] ?? 0)}, ожидался ${outputId}`);
+      }
+      started = true;
+      lastStatus = startBytes[2];
+      details.push(`ЭБУ принял запуск теста: ${bytesToHex(startBytes)}`);
+
+      const deadline = Date.now() + cycles * 700 + 4500;
+      while (Date.now() < deadline) {
+        control.throwIfCancelled();
+        control.progress(
+          0.25 + 0.65 * clamp((cycles * 700 + 4500 - (deadline - Date.now())) / (cycles * 700 + 4500), 0, 1),
+          "Actuator test РХХ",
+          `Клапан управляется ЭБУ; статус: ${OUTPUT_STATUS_TEXT[lastStatus ?? -1] ?? "проверяется"}`,
+        );
+        await control.pause(650);
+        const statusResult = await elm.command(statusCommand, { timeoutMs: 2500, quiet: true });
+        try {
+          const statusBytes = positiveService(statusResult, 0x30);
+          lastStatus = statusBytes[2];
+        } catch {
+          // Некоторые прошивки не поддерживают отдельный запрос статуса.
+        }
+        if (lastStatus === 2 || lastStatus === 17) break;
+      }
+
+      if (lastStatus === 1) {
+        details.push("ЭБУ продолжал сообщать статус Running до конца контрольного времени; тест прекращён командой Stop.");
+      } else if (lastStatus !== undefined) {
+        details.push(`Финальный статус Output Control: ${OUTPUT_STATUS_TEXT[lastStatus] ?? `код ${lastStatus}`}`);
+      }
+    } catch (error) {
+      terminalError = error instanceof Error ? error : new Error(String(error));
+    }
+
+    if (started) {
+      try {
+        const stopResult = await elm.command(stopCommand, { timeoutMs: 3000, quiet: true });
+        positiveService(stopResult, 0x30);
+        details.push(`Команда остановки подтверждена: ${stopCommand}`);
+      } catch (error) {
+        details.push(`Команда остановки не подтверждена: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    }
+    if (terminalError) throw terminalError;
+
+    await control.pause(700);
+    const after = this.profile?.iac?.native
+      ? await this.readIacNativeSnapshot(elm, 1500).catch(() => null)
+      : null;
+    if (before && after) {
+      details.push(
+        `RCO до/после: ${before.duty?.toFixed(1) ?? "—"}% → ${after.duty?.toFixed(1) ?? "—"}%; шаги открытия ${before.openSteps ?? "—"} → ${after.openSteps ?? "—"}, закрытия ${before.closeSteps ?? "—"} → ${after.closeSteps ?? "—"}`,
+      );
+    }
+    await this.readIacOutputFaults(elm).catch(() => false);
+    const circuit = this.state.iac.live.circuit;
+    if (circuit.present || circuit.openCircuit || circuit.shortToBattery || circuit.shortToGround) {
+      details.push("Внимание: ЭБУ сообщает электрическую неисправность цепи РХХ — смотрите индикаторы цепи в карточке.");
+    } else {
+      details.push("ЭБУ не сообщило активную электрическую неисправность цепи РХХ после теста.");
+    }
+
+    control.progress(1, "Готово");
+    return {
+      message: "Actuator test РХХ завершён. Тест проверяет управление клапаном целиком; направление штока по отдельности заводским сервисом 30 не задаётся.",
+      details,
+    };
+  }
+
+  private async writeIdleCorrection(
+    elm: Elm327Client,
+    command: string,
+    control: IacRunControl,
+    phase: string,
+  ): Promise<number[]> {
+    control.throwIfCancelled();
+    this.log("warn", `РХХ: сервисная коррекция холостого хода → ${command}`);
+    const result = await elm.command(command, { timeoutMs: 5000 });
+    const bytes = positiveService(result, 0x3b);
+    control.progress(control.cancelRequested ? 0 : 0.5, phase, `ЭБУ подтвердил ${command}: ${bytesToHex(bytes)}`);
+    return bytes;
+  }
+
+  private async runIacTargetTest(
+    config: IacConfig,
+    steps: number,
+    control: IacRunControl,
+  ): Promise<IacRunOutcome> {
+    const elm = this.requireElm();
+    control.progress(0.03, "Подготовка", "Проверяю сессию и исходные обороты");
+    await this.ensureReadyForIac(elm);
+    const demoEngine = this.state.demo;
+    if (demoEngine) await this.setDemoEngine(elm, true);
+    const rpm = await this.readRpmForSafety(elm);
+    if (rpm !== undefined && rpm < 500) {
+      if (demoEngine) await this.setDemoEngine(elm, false);
+      throw new Error("Активный тест выполняется только на работающем двигателе на холостом ходу");
+    }
+
+    const baseline = await this.collectIacSamples(elm, 4, control, "Исходная точка", 0.04, 0.18);
+    let applied = 0;
+    const details: string[] = [];
+    try {
+      for (let i = 0; i < steps; i++) {
+        await this.writeIdleCorrection(elm, config.idleIncrease!, control, "Увеличение цели");
+        applied++;
+        await control.pause(350);
+      }
+      details.push(`Целевой холостой ход временно увеличен на ${steps * (config.idleStepRpm ?? 16)} об/мин сервисной коррекцией.`);
+
+      const elevated = await this.collectIacSamples(elm, 7, control, "Наблюдение реакции", 0.24, 0.46);
+      for (let i = 0; i < applied; i++) {
+        await this.writeIdleCorrection(elm, config.idleDecrease!, control, "Восстановление коррекции");
+        applied--;
+        await control.pause(300);
+      }
+      details.push("Сервисная коррекция возвращена тем же числом обратных шагов.");
+
+      const recovery = await this.collectIacSamples(elm, 4, control, "Контроль восстановления", 0.72, 0.24);
+      const baselineRpm = mean(baseline.map((sample) => sample.rpm).filter((v): v is number => v !== undefined));
+      const elevatedRpm = mean(elevated.map((sample) => sample.rpm).filter((v): v is number => v !== undefined));
+      const recoveryRpm = mean(recovery.map((sample) => sample.rpm).filter((v): v is number => v !== undefined));
+      const delta = baselineRpm !== undefined && elevatedRpm !== undefined ? elevatedRpm - baselineRpm : undefined;
+      const restored = baselineRpm !== undefined && recoveryRpm !== undefined ? recoveryRpm - baselineRpm : undefined;
+      if (delta !== undefined) {
+        details.push(`Средние обороты: исходно ${round(baselineRpm!, 0)}, при увеличенной цели ${round(elevatedRpm!, 0)}, реакция ${delta >= 0 ? "+" : ""}${round(delta, 0)} об/мин.`);
+        if (delta < 8) {
+          details.push("Реакция оборотов слабая или отсутствует: вероятны загрязнение/подклинивание РХХ, ограничение канала либо проблема регулирования двигателя.");
+        } else {
+          details.push("ЭБУ и РХХ заметно реагируют на изменение целевых оборотов — базовая цепь управления работает.");
+        }
+      }
+      if (restored !== undefined) {
+        details.push(`После возврата коррекции отклонение от исходной точки ${restored >= 0 ? "+" : ""}${round(restored, 0)} об/мин.`);
+      }
+    } finally {
+      while (applied > 0) {
+        try {
+          await elm.command(config.idleDecrease!, { timeoutMs: 3500, quiet: true });
+          applied--;
+        } catch {
+          break;
+        }
+      }
+      if (demoEngine) await this.setDemoEngine(elm, false);
+    }
+
+    control.progress(1, "Готово");
+    return {
+      message: "Активный тест реакции РХХ завершён, сервисная коррекция восстановлена",
+      details,
+    };
+  }
+
+  private async runIacTargetStep(
+    config: IacConfig,
+    direction: "increase" | "decrease",
+    control: IacRunControl,
+  ): Promise<IacRunOutcome> {
+    const elm = this.requireElm();
+    control.progress(0.05, "Подготовка", "Проверяю диагностическую сессию");
+    await this.ensureReadyForIac(elm);
+    const before = this.profile?.iac?.native
+      ? await this.readIacNativeSnapshot(elm, 1500).catch(() => null)
+      : null;
+    const command = direction === "increase" ? config.idleIncrease! : config.idleDecrease!;
+    await this.writeIdleCorrection(elm, command, control, "Изменение коррекции");
+    await control.pause(900);
+    const after = this.profile?.iac?.native
+      ? await this.readIacNativeSnapshot(elm, 1500).catch(() => null)
+      : null;
+    const step = config.idleStepRpm ?? 16;
+    const details = [
+      `Отправлена команда ${command}; один шаг по данным DDT равен ${step} об/мин сервисной коррекции целевого холостого хода.`,
+      "Это не прямое управление фазами шагового мотора: ЭБУ сам решает, как изменить положение РХХ. Коррекция сохраняется в ЭБУ и может быть отменена противоположной кнопкой или сбросом адаптаций.",
+    ];
+    if (before && after) {
+      details.push(
+        `Сервисная коррекция до/после: ${before.aftersalesCorrectionRpm ?? "—"} → ${after.aftersalesCorrectionRpm ?? "—"} об/мин; RCO ${before.duty?.toFixed(1) ?? "—"}% → ${after.duty?.toFixed(1) ?? "—"}%.`,
+      );
+    }
+    control.progress(1, "Готово");
+    return {
+      message: direction === "increase"
+        ? "Целевой холостой ход увеличен на один сервисный шаг"
+        : "Целевой холостой ход уменьшен на один сервисный шаг",
+      details,
+    };
+  }
+
+  private async runIacAdaptationReset(command: string, control: IacRunControl): Promise<IacRunOutcome> {
+    const elm = this.requireElm();
+    control.progress(0.05, "Проверка безопасности", "Проверяю, что двигатель заглушён");
+    await this.ensureReadyForIac(elm);
+    const rpm = await this.readRpmForSafety(elm);
+    if (rpm !== undefined && rpm > 300) {
+      throw new Error(`Двигатель работает (${Math.round(rpm)} об/мин). Сброс обучения РХХ выполняется только при включённом зажигании и заглушённом двигателе.`);
+    }
+    control.throwIfCancelled();
+
+    control.progress(0.35, "Сброс обучения РХХ", command);
+    this.log("warn", `РХХ: точечный сброс обучения регулятора холостого хода → ${command}`);
+    const result = await elm.command(command, { timeoutMs: 7000 });
+    const bytes = positiveService(result, 0x11);
+    await control.pause(800);
+    const after = await this.readIacNativeSnapshot(elm, 1600).catch(() => null);
+    control.progress(1, "Готово");
+    return {
+      message: "Обучение РХХ сброшено командой 11 80 (apprentissage RR)",
+      details: [
+        `ЭБУ подтвердил сброс: ${bytesToHex(bytes)}.`,
+        after?.adaptation !== undefined ? `Текущая адаптация после сброса: ${after.adaptation.toFixed(1)}%.` : "Повторное чтение адаптации после сброса недоступно.",
+        "Далее: выключите зажигание на 10–15 секунд, затем запустите двигатель, прогрейте до 80–90 °C без кондиционера/фар/обогрева и оставьте на холостом ходу 5–10 минут. Затем повторите пассивный анализ.",
+      ],
+    };
+  }
+
+  /** Используется при отключении: мягко отменяет операцию и ждёт выход из ELM-команды. */
+  protected async stopIacForDisconnect(): Promise<void> {
+    if (!this.state.iac.operation.running) return;
+    this.cancelIacOperation();
+    const task = this.iacOperationPromise;
+    if (!task) return;
+    await Promise.race([
+      task.catch(() => undefined),
+      sleep(5000),
+    ]);
+  }
+}

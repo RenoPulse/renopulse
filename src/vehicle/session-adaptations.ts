@@ -23,6 +23,7 @@ export class VehicleAdaptations extends VehicleDtcDiagnostics {
     if (this.adaptationResetPromise || this.state.adaptationReset.inProgress) {
       throw new Error("Сброс адаптаций уже выполняется");
     }
+    this.assertIacIdle();
     if (this.state.scanning) {
       throw new Error("Дождитесь завершения поиска ЭБУ");
     }

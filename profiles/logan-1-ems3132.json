@@ -5,19 +5,49 @@
   "ecu": "Siemens EMS3132, K-line",
   "description": "Базовый профиль для Logan I с бензиновым 8-клапанным K7M и ЭБУ EMS3132. Диагностика по K-line (ISO 14230).",
   "protocol": "5",
-  "protocolCandidates": ["5", "4", "0"],
+  "protocolCandidates": [
+    "5",
+    "4",
+    "0"
+  ],
   "header": "8110F1",
-  "session": ["10 A0"],
+  "session": [
+    "10 A0"
+  ],
   "probe": "3E 00",
   "testerPresent": "3E 00",
   "fan": {
-    "low": { "type": "kwp-output", "id": "9F", "cycles": 10, "refreshMs": 4000 },
-    "high": { "type": "kwp-output", "id": "A0", "cycles": 10, "refreshMs": 4000 }
+    "low": {
+      "type": "kwp-output",
+      "id": "9F",
+      "cycles": 10,
+      "refreshMs": 4000
+    },
+    "high": {
+      "type": "kwp-output",
+      "id": "A0",
+      "cycles": 10,
+      "refreshMs": 4000
+    }
   },
   "verified": false,
   "notes": [
     "Тест выхода выполняется командой Renault KWP2000: 30 <ID> 00 <циклы>.",
     "ID 9F (низкая) и A0 (высокая) подтверждены на Clio II с Sirius 32. Для EMS3132 их нужно проверить: если ЭБУ отвечает 7F 30 12, значит ID не поддерживается.",
-    "Адрес ЭБУ по умолчанию 0x10. Если нет ответа — нажмите «Поиск ЭБУ» или смените профиль на Sirius 32 (адрес 0x7A)."
-  ]
+    "Адрес ЭБУ по умолчанию 0x10. Если нет ответа — нажмите «Поиск ЭБУ» или смените профиль на Sirius 32 (адрес 0x7A).",
+    "РХХ/Vanne RR по данным DDT2000 Sirius32-EMS3132: живая рамка 21 AB, actuator test Output Control ID 83h (30 83 00 <циклы>, статус 30 83 01 00, стоп 30 83 11 00), коррекция целевого холостого хода 3B D1 10/20, точечный сброс обучения RR 11 80.",
+    "Блок РХХ для EMS3132 взят из общего определения DDT2000 «SIRIUS32 - EMS3132 - Soft RE1»; на конкретной машине команды нужно подтвердить по ответу ЭБУ."
+  ],
+  "iac": {
+    "native": true,
+    "outputId": "83",
+    "outputCycles": 6,
+    "idleIncrease": "3B D1 10",
+    "idleDecrease": "3B D1 20",
+    "idleStepRpm": 16,
+    "adaptationResetCommand": "11 80",
+    "normalDutyMin": 6,
+    "normalDutyMax": 22,
+    "nominalIdleRpm": 750
+  }
 }

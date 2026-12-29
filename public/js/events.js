@@ -15,6 +15,13 @@ import {
   stopFan,
   updateModalChecks,
 } from "./actions/fan.js";
+import {
+  cancelIacOperation,
+  closeIacModal,
+  confirmIacAction,
+  openIacModal,
+  startIacAnalysis,
+} from "./actions/iac.js";
 import { sendRaw } from "./actions/raw.js";
 import { toggleRecording } from "./actions/recording.js";
 import { $ } from "./dom.js";
@@ -73,6 +80,20 @@ export function bindEvents() {
   $("btn-identity").addEventListener("click", refreshIdentity);
   $("btn-apply-ids").addEventListener("click", () => applyFanIds(false));
 
+  $("btn-iac-analysis").addEventListener("click", startIacAnalysis);
+  $("btn-iac-output-test").addEventListener("click", () => openIacModal("output"));
+  $("btn-iac-target-test").addEventListener("click", () => openIacModal("target"));
+  $("btn-iac-increase").addEventListener("click", () => openIacModal("increase"));
+  $("btn-iac-decrease").addEventListener("click", () => openIacModal("decrease"));
+  $("btn-iac-reset").addEventListener("click", () => openIacModal("reset"));
+  $("btn-iac-cancel").addEventListener("click", cancelIacOperation);
+  $("iac-modal-close").addEventListener("click", closeIacModal);
+  $("iac-modal-cancel").addEventListener("click", closeIacModal);
+  $("iac-modal-confirm").addEventListener("click", confirmIacAction);
+  $("iac-modal").addEventListener("click", (event) => {
+    if (event.target === $("iac-modal") || event.target.classList.contains("modal-backdrop")) closeIacModal();
+  });
+
   $("fan-low").addEventListener("click", () => openFanModal(1));
   $("fan-high").addEventListener("click", () => openFanModal(2));
   $("fan-stop").addEventListener("click", stopFan);
@@ -104,6 +125,7 @@ export function bindEvents() {
     if (event.key !== "Escape") return;
     if (!$("modal").hidden) closeModal();
     if (!$("adapt-modal").hidden) closeAdaptModal();
+    if (!$("iac-modal").hidden) closeIacModal();
   });
 
   window.addEventListener("resize", drawChart);

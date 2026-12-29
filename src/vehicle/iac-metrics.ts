@@ -1,0 +1,332 @@
+import type {
+  IacAnalysisResult,
+  IacAnalysisStats,
+  IacFinding,
+  IacSample,
+} from "../types";
+import { round } from "../util";
+
+export interface IacAnalyzeOptions {
+  normalDutyMin?: number;
+  normalDutyMax?: number;
+  nominalIdleRpm?: number;
+}
+
+function mean(values: number[]): number | undefined {
+  if (!values.length) return undefined;
+  return values.reduce((sum, value) => sum + value, 0) / values.length;
+}
+
+function std(values: number[], center: number | undefined): number | undefined {
+  if (!values.length || center === undefined) return undefined;
+  return Math.sqrt(mean(values.map((value) => (value - center) ** 2)) ?? 0);
+}
+
+function finite(values: (number | undefined)[]): number[] {
+  return values.filter((value): value is number => value !== undefined && Number.isFinite(value));
+}
+
+function severityRank(severity: IacFinding["severity"]): number {
+  return severity === "critical" ? 4 : severity === "warn" ? 3 : severity === "info" ? 2 : 1;
+}
+
+function roundedStats(stats: IacAnalysisStats): IacAnalysisStats {
+  return Object.fromEntries(
+    Object.entries(stats).map(([key, value]) => [
+      key,
+      typeof value === "number" ? round(value, 3) : value,
+    ]),
+  ) as IacAnalysisStats;
+}
+
+/**
+ * Офлайн-анализ записанного участка холостого хода. Пороговые значения
+ * консервативные и предназначены для практической диагностики бензинового
+ * Renault K7M/K7J с механическим дросселем, а не для абсолютной нормы всех ЭБУ.
+ */
+export function analyzeIacSamples(
+  samples: IacSample[],
+  startedAt: number,
+  finishedAt: number,
+  options: IacAnalyzeOptions = {},
+): IacAnalysisResult {
+  const source = samples.some((sample) => sample.source === "native") ? "native" : "obd";
+  const validSamples = samples.filter((sample) => sample.rpm !== undefined && sample.rpm > 250);
+  const stats: IacAnalysisStats = {
+    samples: samples.length,
+    nativeSamples: samples.filter((sample) => sample.source === "native").length,
+    dropCount: 0,
+    oscillationCount: 0,
+  };
+  const findings: IacFinding[] = [];
+  const base = {
+    startedAt,
+    finishedAt,
+    durationMs: Math.max(0, finishedAt - startedAt),
+    source,
+  } as const;
+
+  if (validSamples.length < 12) {
+    return {
+      ...base,
+      valid: false,
+      invalidReason: `Мало валидных точек с работающим двигателем: ${validSamples.length}. Анализ запускайте на холостом ходу при работающем двигателе.`,
+      stats,
+      findings: [
+        {
+          severity: "warn",
+          title: "Недостаточно данных",
+          text: "ЭБУ почти не сообщал обороты выше 250 об/мин. Проверьте, что двигатель работал весь тест, а зажигание не выключалось.",
+        },
+      ],
+    };
+  }
+
+  const rpm = finite(validSamples.map((sample) => sample.rpm));
+  const target = finite(validSamples.map((sample) => sample.targetRpm));
+  const deltas = validSamples
+    .map((sample) => {
+      if (sample.deltaRpm !== undefined) return sample.deltaRpm;
+      if (sample.rpm === undefined || sample.targetRpm === undefined) return undefined;
+      return sample.rpm - sample.targetRpm;
+    })
+    .filter((value): value is number => value !== undefined);
+  const duty = finite(validSamples.map((sample) => sample.duty));
+  const adaptation = finite(validSamples.map((sample) => sample.adaptation));
+  const openSteps = finite(validSamples.map((sample) => sample.openSteps));
+  const closeSteps = finite(validSamples.map((sample) => sample.closeSteps));
+  const voltage = finite(validSamples.map((sample) => sample.voltage));
+  const coolant = finite(validSamples.map((sample) => sample.coolant));
+
+  stats.rpmMean = mean(rpm);
+  stats.targetRpmMean = mean(target);
+  stats.deltaMean = mean(deltas);
+  stats.deltaAbsMean = mean(deltas.map(Math.abs));
+  stats.deltaStd = std(deltas, stats.deltaMean);
+  stats.rpmMin = Math.min(...rpm);
+  stats.rpmMax = Math.max(...rpm);
+  stats.dutyMean = mean(duty);
+  stats.dutyMin = duty.length ? Math.min(...duty) : undefined;
+  stats.dutyMax = duty.length ? Math.max(...duty) : undefined;
+  stats.adaptationMean = mean(adaptation);
+  stats.openStepsMean = mean(openSteps);
+  stats.closeStepsMean = mean(closeSteps);
+  stats.voltageMean = mean(voltage);
+  stats.coolantMean = mean(coolant);
+
+  if (deltas.length) {
+    stats.within25Share = deltas.filter((value) => Math.abs(value) <= 25).length / deltas.length;
+    stats.within50Share = deltas.filter((value) => Math.abs(value) <= 50).length / deltas.length;
+  }
+
+  // Провалы: ниже цели на 80+ об/мин или ниже абсолютных 560 об/мин.
+  let inDrop = false;
+  let dropStartedAt = 0;
+  let dropWorst = Infinity;
+  let lastDropEnd = 0;
+  for (const sample of validSamples) {
+    if (sample.rpm === undefined) continue;
+    const targetNow = sample.targetRpm ?? stats.targetRpmMean ?? options.nominalIdleRpm ?? 750;
+    const dropping = sample.rpm < Math.min(targetNow - 80, 560);
+    if (dropping && !inDrop) {
+      inDrop = true;
+      dropStartedAt = sample.time;
+      dropWorst = sample.rpm;
+      if (sample.time - lastDropEnd > 1200) stats.dropCount++;
+    } else if (dropping) {
+      dropWorst = Math.min(dropWorst, sample.rpm);
+    } else if (inDrop) {
+      inDrop = false;
+      lastDropEnd = sample.time;
+      if (stats.worstDropRpm === undefined || dropWorst < stats.worstDropRpm) {
+        stats.worstDropRpm = dropWorst;
+        stats.worstDropAt = dropStartedAt;
+      }
+    }
+  }
+  if (inDrop && (stats.worstDropRpm === undefined || dropWorst < stats.worstDropRpm)) {
+    stats.worstDropRpm = dropWorst;
+    stats.worstDropAt = dropStartedAt;
+  }
+
+  // Осцилляции: значимые смены знака ошибки с амплитудой не менее 25 об/мин.
+  let lastSign = 0;
+  let peak = 0;
+  for (const sample of validSamples) {
+    const targetNow = sample.targetRpm ?? stats.targetRpmMean ?? options.nominalIdleRpm ?? 750;
+    if (sample.rpm === undefined) continue;
+    const error = sample.rpm - targetNow;
+    peak = Math.max(peak, Math.abs(error));
+    const sign = Math.abs(error) < 8 ? lastSign : Math.sign(error);
+    if (sign && lastSign && sign !== lastSign && peak >= 25) {
+      stats.oscillationCount++;
+      peak = 0;
+    }
+    if (sign) lastSign = sign;
+  }
+
+  const releasedFlags = validSamples.map((sample) => sample.throttleReleased).filter((v) => v !== undefined);
+  const throttleHigh = validSamples.some((sample) => (sample.throttle ?? 0) > 3);
+  if ((releasedFlags.length && releasedFlags.some((value) => value === false)) || throttleHigh) {
+    findings.push({
+      severity: "warn",
+      title: "Часть записи не соответствует холостому ходу",
+      text: "ЭБУ видел нажатие педали/открытие дросселя. Такие участки искажают статистику: повторите анализ, не трогая педаль газа и руль.",
+    });
+  }
+
+  if (stats.coolantMean !== undefined && stats.coolantMean < 75) {
+    findings.push({
+      severity: "info",
+      title: "Двигатель не полностью прогрет",
+      text: `Средняя температура ОЖ ${round(stats.coolantMean, 1)} °C. На холодном двигателе повышенная цель и нестабильность частично нормальны; для оценки адаптации РХХ прогрейте двигатель до 80–90 °C.`,
+    });
+  }
+
+  if (stats.voltageMean !== undefined && stats.voltageMean < 12.8) {
+    findings.push({
+      severity: "warn",
+      title: "Низкое напряжение бортовой сети",
+      text: `Среднее напряжение ${round(stats.voltageMean, 1)} В. ЭБУ может повышать целевые обороты и менять управление РХХ из-за недозаряда, поэтому сначала проверьте АКБ, генератор и массы.`,
+    });
+  }
+
+  if (stats.within25Share !== undefined) {
+    if (stats.within25Share >= 0.85) {
+      findings.push({
+        severity: "ok",
+        title: "Холостой ход в основном стабилен",
+        text: `${round(stats.within25Share * 100, 0)}% точек находятся в коридоре ±25 об/мин от цели. Это хороший результат для старого механического дросселя.`,
+      });
+    } else if (stats.within25Share >= 0.5) {
+      findings.push({
+        severity: "warn",
+        title: "Стабильность холостого хода снижена",
+        text: `Только ${round(stats.within25Share * 100, 0)}% точек в коридоре ±25 об/мин. Есть регулярное отклонение от цели — смотрите провалы, адаптацию и заполнение РХХ ниже.`,
+      });
+    } else {
+      findings.push({
+        severity: "critical",
+        title: "Холостой ход явно нестабилен",
+        text: `В коридоре ±25 об/мин находится лишь ${round(stats.within25Share * 100, 0)}% точек. Регулятор не удерживает заданные обороты или сам двигатель работает неровно.`,
+      });
+    }
+  }
+
+  if (stats.dropCount > 0) {
+    findings.push({
+      severity: stats.dropCount >= 3 || (stats.worstDropRpm ?? 999) < 500 ? "critical" : "warn",
+      title: `Зафиксированы провалы оборотов: ${stats.dropCount}`,
+      text: `Худший провал до ${stats.worstDropRpm !== undefined ? round(stats.worstDropRpm, 0) : "—"} об/мин. Если в этот момент заполнение РХХ уже высокое, клапан/канал загрязнён, шток подклинивает или двигателю не хватает воздуха/искры/топлива.`,
+    });
+  }
+
+  if (stats.oscillationCount >= 3) {
+    findings.push({
+      severity: stats.oscillationCount >= 6 ? "warn" : "info",
+      title: `Есть колебания вокруг цели (${stats.oscillationCount} циклов)`,
+      text: "Регулярные переходы выше/ниже целевых оборотов похожи на «плавание» регулятора: подсос воздуха, загрязнённый канал РХХ, неверное базовое положение дросселя или неверная адаптация.",
+    });
+  }
+
+  const adapt = stats.adaptationMean;
+  if (adapt !== undefined) {
+    if (adapt >= 8) {
+      findings.push({
+        severity: "critical",
+        title: "Адаптация РХХ у верхнего предела",
+        text: `Средняя адаптация ${round(adapt, 1)}%. ЭБУ постоянно добавляет воздух: типичные причины — сильное загрязнение дросселя/канала РХХ, подклинивание штока, неправильный упор дросселя или плохая компрессия/зажигание.`,
+      });
+    } else if (adapt >= 4) {
+      findings.push({
+        severity: "warn",
+        title: "Адаптация РХХ смещена в сторону открытия",
+        text: `Средняя адаптация ${round(adapt, 1)}%. ЭБУ вынужден добавлять воздух — чаще всего канал РХХ/дроссель загрязнён или шток движется с повышенным сопротивлением.`,
+      });
+    } else if (adapt <= -8) {
+      findings.push({
+        severity: "critical",
+        title: "Адаптация РХХ у нижнего предела",
+        text: `Средняя адаптация ${round(adapt, 1)}%. ЭБУ почти полностью закрывает регулятор — проверьте подсос воздуха, неправильно выставленный упор дросселя, шланги ВУТ/картерной вентиляции и регулятор давления топлива.`,
+      });
+    } else if (adapt <= -4) {
+      findings.push({
+        severity: "warn",
+        title: "Адаптация РХХ смещена в сторону закрытия",
+        text: `Средняя адаптация ${round(adapt, 1)}%. Воздуха слишком много даже при закрытом регуляторе: вероятны подсос воздуха или завышенное базовое открытие дросселя.`,
+      });
+    } else {
+      findings.push({
+        severity: "ok",
+        title: "Обученное смещение РХХ в разумных пределах",
+        text: `Средняя адаптация ${round(adapt, 1)}%. Большого постоянного смещения регулятора ЭБУ не выучил.`,
+      });
+    }
+  }
+
+  const normalDutyMin = options.normalDutyMin ?? 6;
+  const normalDutyMax = options.normalDutyMax ?? 22;
+  const dutyMean = stats.dutyMean;
+  if (dutyMean !== undefined) {
+    if (dutyMean > normalDutyMax + 5) {
+      findings.push({
+        severity: "critical",
+        title: "Заполнение РХХ аномально высокое",
+        text: `Среднее RCO ${round(dutyMean, 1)}% при ориентировочной норме ${normalDutyMin}–${normalDutyMax}%. Регулятор почти исчерпал ресурс открытия: загрязнение/заклинивание клапана, подсос после дросселя или механическая проблема двигателя.`,
+      });
+    } else if (dutyMean > normalDutyMax) {
+      findings.push({
+        severity: "warn",
+        title: "Заполнение РХХ выше ожидаемого",
+        text: `Среднее RCO ${round(dutyMean, 1)}% при ориентировочной норме ${normalDutyMin}–${normalDutyMax}%. Если это прогретый двигатель без нагрузки, проверьте загрязнение канала и ход штока.`,
+      });
+    } else if (
+      dutyMean < Math.max(1, normalDutyMin - 3) &&
+      (stats.rpmMean ?? 0) > (stats.targetRpmMean ?? options.nominalIdleRpm ?? 750) + 40
+    ) {
+      findings.push({
+        severity: "warn",
+        title: "РХХ почти закрыт, но обороты завышены",
+        text: `Среднее RCO ${round(dutyMean, 1)}%, а обороты выше цели. Это сильный признак неучтённого подсоса воздуха или слишком открытого базового дросселя.`,
+      });
+    } else {
+      findings.push({
+        severity: "ok",
+        title: "Заполнение РХХ находится в рабочей зоне",
+        text: `Среднее RCO ${round(dutyMean, 1)}% (ориентир ${normalDutyMin}–${normalDutyMax}% для прогретого холостого хода без нагрузки).`,
+      });
+    }
+  }
+
+  if ((stats.deltaMean ?? 0) > 50) {
+    findings.push({
+      severity: "warn",
+      title: "Обороты в среднем выше цели",
+      text: `Средняя ошибка +${round(stats.deltaMean ?? 0, 0)} об/мин. Это чаще указывает на подсос воздуха, завышенный упор дросселя или принудительно повышенную цель (холодный двигатель/нагрузка/сервисная коррекция).`,
+    });
+  } else if ((stats.deltaMean ?? 0) < -50) {
+    findings.push({
+      severity: "warn",
+      title: "Обороты в среднем ниже цели",
+      text: `Средняя ошибка ${round(stats.deltaMean ?? 0, 0)} об/мин. ЭБУ не может поднять обороты: проверяйте РХХ, канал холостого хода, зажигание, компрессию и качество смеси.`,
+    });
+  }
+
+  if (!duty.length && !adaptation.length) {
+    findings.push({
+      severity: "info",
+      title: "Нет заводских данных РХХ",
+      text: "Анализ выполнен только по оборотам и стандартным OBD PID. Для полной картины нужен профиль с manufacturer-specific рамками Renault/Siemens (Sirius 32 / EMS3132).",
+    });
+  }
+
+  findings.sort((a, b) => severityRank(b.severity) - severityRank(a.severity));
+
+  return {
+    ...base,
+    valid: true,
+    invalidReason: null,
+    stats: roundedStats(stats),
+    findings,
+  };
+}

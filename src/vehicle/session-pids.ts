@@ -3,10 +3,10 @@ import { decodeSupportedPids } from "../obd/diagnostics";
 import { PID_DEFINITIONS } from "../obd/pids";
 import { hexByte, isAsciiVin, normalizeHex, round } from "../util";
 import { isKlineProtocol } from "./session-core";
-import { VehicleFan } from "./session-fan";
+import { VehicleIac } from "./session-iac";
 import { findResponse } from "./session-helpers";
 
-export class VehiclePidPolling extends VehicleFan {
+export class VehiclePidPolling extends VehicleIac {
   protected supportedPids: Set<number> | null = null;
   protected dtcReadable = false;
   protected pollTimer: ReturnType<typeof setTimeout> | null = null;
@@ -106,6 +106,7 @@ export class VehiclePidPolling extends VehicleFan {
             this.state.live[definition.key] = round(value, 2);
           }
         }
+        await this.pollIacNativeLive(this.elm);
         this.captureRecordingSample();
         this.emitState();
       } catch (error) {

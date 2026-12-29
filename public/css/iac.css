@@ -1,0 +1,338 @@
+.iac-card {
+  overflow: hidden;
+}
+
+.iac-head {
+  align-items: flex-start;
+}
+
+.iac-head p {
+  margin: 2px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.iac-badge {
+  padding: 5px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  color: var(--muted);
+  background: rgba(255,255,255,.04);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.iac-badge.native {
+  color: #6ee7b7;
+  border-color: rgba(52,211,153,.35);
+  background: rgba(16,185,129,.09);
+}
+
+.iac-badge.obd {
+  color: #fbbf24;
+  border-color: rgba(251,191,36,.35);
+  background: rgba(245,158,11,.09);
+}
+
+.iac-note {
+  margin: 0 0 12px;
+  padding: 9px 11px;
+  border-radius: 10px;
+  color: #bfd0e4;
+  background: rgba(96,165,250,.07);
+  border: 1px solid rgba(96,165,250,.16);
+  font-size: 12px;
+  line-height: 1.35;
+}
+
+.iac-live-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.iac-metric {
+  min-width: 0;
+  padding: 9px 10px;
+  border-radius: 11px;
+  background: rgba(255,255,255,.035);
+  border: 1px solid rgba(255,255,255,.065);
+}
+
+.iac-metric span,
+.iac-metric small {
+  display: block;
+  color: var(--muted);
+  font-size: 10px;
+}
+
+.iac-metric b {
+  display: inline-block;
+  margin: 3px 0 1px;
+  font-size: 18px;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+
+.iac-metric.good b { color: #6ee7b7; }
+.iac-metric.warn b { color: #fbbf24; }
+.iac-metric.bad b { color: #fb7185; }
+
+.iac-circuit {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 10px;
+  align-items: center;
+  font-size: 11px;
+}
+
+.circuit-title {
+  color: var(--muted);
+  margin-right: 2px;
+}
+
+.iac-circuit [data-circuit] {
+  padding: 4px 7px;
+  border-radius: 999px;
+  color: var(--muted);
+  background: rgba(255,255,255,.045);
+  border: 1px solid rgba(255,255,255,.06);
+}
+
+.iac-circuit [data-circuit].ok {
+  color: #6ee7b7;
+  border-color: rgba(52,211,153,.25);
+}
+
+.iac-circuit [data-circuit].bad {
+  color: #fb7185;
+  border-color: rgba(251,113,133,.35);
+  background: rgba(244,63,94,.08);
+}
+
+.iac-operation {
+  margin-top: 12px;
+  padding: 11px;
+  border-radius: 12px;
+  border: 1px solid rgba(96,165,250,.2);
+  background: rgba(37,99,235,.08);
+}
+
+.iac-operation-top {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 12px;
+}
+
+.iac-operation-top span {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.iac-progress {
+  height: 7px;
+  margin: 9px 0;
+  border-radius: 999px;
+  overflow: hidden;
+  background: rgba(255,255,255,.09);
+}
+
+.iac-progress div {
+  width: 0;
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, #38bdf8, #34d399);
+  transition: width .18s ease;
+}
+
+.iac-op-message {
+  font-size: 12px;
+  color: #d5e3f5;
+}
+
+.iac-op-command {
+  margin-top: 5px;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.iac-operation .btn {
+  margin-top: 9px;
+  padding: 6px 10px;
+  font-size: 12px;
+}
+
+.iac-controls {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.iac-control-group {
+  padding: 11px;
+  border-radius: 12px;
+  background: rgba(255,255,255,.028);
+  border: 1px solid rgba(255,255,255,.055);
+}
+
+.iac-control-group h3 {
+  margin: 0 0 5px;
+  font-size: 13px;
+}
+
+.iac-control-group p {
+  min-height: 48px;
+  margin: 0 0 9px;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.35;
+}
+
+.iac-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+  align-items: center;
+}
+
+.iac-row select {
+  min-width: 82px;
+}
+
+.iac-row .btn {
+  flex: 1 1 auto;
+  min-width: 120px;
+  padding: 8px 9px;
+  font-size: 12px;
+}
+
+.iac-row .link-btn {
+  flex: 0 0 auto;
+}
+
+.iac-result {
+  margin-top: 12px;
+}
+
+.iac-result-empty {
+  color: var(--muted);
+  font-size: 12px;
+  padding: 10px;
+  border: 1px dashed rgba(255,255,255,.12);
+  border-radius: 10px;
+}
+
+.iac-summary {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.iac-summary div {
+  padding: 8px;
+  border-radius: 10px;
+  background: rgba(255,255,255,.035);
+}
+
+.iac-summary span {
+  display: block;
+  color: var(--muted);
+  font-size: 10px;
+}
+
+.iac-summary b {
+  display: block;
+  margin-top: 3px;
+  font-size: 15px;
+  font-variant-numeric: tabular-nums;
+}
+
+.iac-findings {
+  display: grid;
+  gap: 7px;
+}
+
+.iac-finding {
+  padding: 9px 10px;
+  border-radius: 10px;
+  border: 1px solid rgba(255,255,255,.07);
+  background: rgba(255,255,255,.032);
+}
+
+.iac-finding b {
+  display: block;
+  margin-bottom: 3px;
+  font-size: 12px;
+}
+
+.iac-finding p {
+  margin: 0;
+  color: #c5d2e4;
+  font-size: 11px;
+  line-height: 1.35;
+}
+
+.iac-finding.ok { border-left: 3px solid #34d399; }
+.iac-finding.info { border-left: 3px solid #60a5fa; }
+.iac-finding.warn { border-left: 3px solid #fbbf24; }
+.iac-finding.critical { border-left: 3px solid #fb7185; background: rgba(244,63,94,.07); }
+
+.iac-help {
+  margin-top: 12px;
+  border-top: 1px solid rgba(255,255,255,.07);
+  padding-top: 9px;
+}
+
+.iac-help summary {
+  cursor: pointer;
+  color: #9fc2ef;
+  font-size: 12px;
+}
+
+.iac-help-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  margin-top: 10px;
+  color: #c5d2e4;
+  font-size: 11px;
+  line-height: 1.42;
+}
+
+.iac-help-grid h4 {
+  margin: 0 0 5px;
+  color: #e5eefb;
+  font-size: 12px;
+}
+
+.iac-help-grid ul,
+.iac-help-grid ol {
+  margin: 0;
+  padding-left: 17px;
+}
+
+.iac-help-grid li + li {
+  margin-top: 4px;
+}
+
+.iac-modal-card {
+  max-width: 560px;
+}
+
+.iac-modal-card .safety-list {
+  display: grid;
+  gap: 8px;
+  margin: 14px 0;
+}
+
+@media (max-width: 1280px) {
+  .iac-live-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .iac-controls { grid-template-columns: 1fr; }
+  .iac-control-group p { min-height: 0; }
+  .iac-help-grid { grid-template-columns: 1fr; }
+  .iac-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}

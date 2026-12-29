@@ -4,7 +4,7 @@ import { SerialTransport, type Transport } from "../serial/transport";
 import { SimulatedTransport } from "../sim/simulator";
 import type { ConnectOptions } from "../types";
 import { sleep } from "../util";
-import { initialState } from "./session-core";
+import { initialIacState, initialState } from "./session-core";
 import { VehicleScan } from "./session-scan";
 
 const BAUD_CANDIDATES = [38400, 115200, 9600];
@@ -23,6 +23,7 @@ export class VehicleSession extends VehicleScan {
     this.state = {
       ...initialState(),
       recording: { ...this.state.recording, active: false },
+      iac: initialIacState(Boolean(profile.iac)),
       connecting: true,
       demo: Boolean(options.simulator),
       port: options.port,
@@ -173,6 +174,7 @@ export class VehicleSession extends VehicleScan {
 
   async disconnect(): Promise<void> {
     this.assertAdaptationResetIdle();
+    await this.stopIacForDisconnect();
     this.stopKeepalive();
     this.stopPolling();
     if (this.recordingActive) this.stopRecording("отключение");
@@ -205,6 +207,7 @@ export class VehicleSession extends VehicleScan {
 
   async raw(command: string): Promise<ElmResult> {
     this.assertAdaptationResetIdle();
+    this.assertIacIdle();
     const elm = this.requireElm();
     const clean = command.trim();
     if (!clean) throw new Error("Пустая команда");
@@ -216,6 +219,7 @@ export class VehicleSession extends VehicleScan {
 
   async refreshIdentity(): Promise<void> {
     this.assertAdaptationResetIdle();
+    this.assertIacIdle();
     const elm = this.requireElm();
     const vin = await this.readVin(elm);
     if (vin) {

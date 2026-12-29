@@ -16,6 +16,7 @@ import {
   renderHardwareTest,
   renderProfileDetectButton,
 } from "./render/hardware.js";
+import { renderIac } from "./render/iac.js";
 import { renderLive } from "./render/live.js";
 import { renderLogs } from "./render/logs.js";
 import { renderPorts } from "./render/ports.js";
@@ -103,6 +104,7 @@ export function renderState() {
     renderFanIds();
   }
   renderFan();
+  renderIac();
   $("btn-scan").disabled = !app.state.connected || app.state.demo;
   $("btn-dtc-read").disabled = !app.state.connected;
   $("btn-dtc-clear").disabled = !app.state.connected;
@@ -131,6 +133,7 @@ export {
   renderRecording,
 } from "./render/diagnostics.js";
 export { renderFan } from "./render/fan.js";
+export { renderIac } from "./render/iac.js";
 export {
   renderHardwareButton,
   renderHardwareTest,

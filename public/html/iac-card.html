@@ -1,0 +1,134 @@
+<section class="card iac-card" id="iac-card">
+  <div class="card-head iac-head">
+    <div>
+      <h2>РХХ / холостой ход</h2>
+      <p>Подробный анализ регулятора, actuator test, сервисная коррекция и обучение</p>
+    </div>
+    <span class="iac-badge" id="iac-badge">—</span>
+  </div>
+
+  <div class="iac-note" id="iac-support-note">
+    Sirius/EMS3132: читаются заводские рамки 21 AB/21 A9/21 A2/21 A1. Для остальных профилей доступен пассивный анализ по стандартным OBD PID.
+  </div>
+
+  <div class="iac-live-grid">
+    <div class="iac-metric"><span>Цель ХХ</span><b id="iac-target">—</b><small>об/мин</small></div>
+    <div class="iac-metric"><span>Ошибка</span><b id="iac-delta">—</b><small>об/мин</small></div>
+    <div class="iac-metric"><span>Заполнение РХХ</span><b id="iac-duty">—</b><small>%</small></div>
+    <div class="iac-metric"><span>Обучение</span><b id="iac-adaptation">—</b><small>%</small></div>
+    <div class="iac-metric"><span>Шаги открытия</span><b id="iac-open-steps">—</b><small>пас</small></div>
+    <div class="iac-metric"><span>Шаги закрытия</span><b id="iac-close-steps">—</b><small>пас</small></div>
+    <div class="iac-metric"><span>Регуляция</span><b id="iac-active">—</b><small>статус</small></div>
+    <div class="iac-metric"><span>Сервисная корр.</span><b id="iac-correction">—</b><small>об/мин</small></div>
+  </div>
+
+  <div class="iac-circuit" id="iac-circuit">
+    <span class="circuit-title">Цепь РХХ:</span>
+    <span data-circuit="present">неисправность —</span>
+    <span data-circuit="openCircuit">обрыв —</span>
+    <span data-circuit="shortToGround">КЗ на массу —</span>
+    <span data-circuit="shortToBattery">КЗ на + —</span>
+    <span data-circuit="memorized">в памяти —</span>
+  </div>
+
+  <div class="iac-operation" id="iac-operation" hidden>
+    <div class="iac-operation-top">
+      <b id="iac-op-title">Операция</b>
+      <span id="iac-op-time"></span>
+    </div>
+    <div class="iac-progress"><div id="iac-progress-bar"></div></div>
+    <div class="iac-op-message" id="iac-op-message"></div>
+    <div class="iac-op-command mono" id="iac-op-command"></div>
+    <button class="btn btn-ghost danger" id="btn-iac-cancel">Отменить операцию</button>
+  </div>
+
+  <div class="iac-controls">
+    <div class="iac-control-group">
+      <h3>Пассивная диагностика</h3>
+      <p>Двигатель работает на ХХ, ничего не трогаем. Измеряются цель/обороты, заполнение, обучение, провалы и колебания.</p>
+      <div class="iac-row">
+        <select id="iac-analysis-duration" title="Длительность анализа">
+          <option value="20">20 с</option>
+          <option value="30" selected>30 с</option>
+          <option value="60">60 с</option>
+          <option value="90">90 с</option>
+        </select>
+        <button class="btn primary" id="btn-iac-analysis">Полный анализ РХХ</button>
+        <a class="link-btn" href="/api/iac/samples.csv" download id="iac-csv">CSV</a>
+      </div>
+    </div>
+
+    <div class="iac-control-group">
+      <h3>Заводские тесты</h3>
+      <p>Actuator test выполняется при зажигании и заглушённом двигателе. Активный тест временно повышает цель ХХ и затем возвращает коррекцию.</p>
+      <div class="iac-row">
+        <select id="iac-output-cycles" title="Число циклов actuator test">
+          <option value="2">2 цикла</option>
+          <option value="6" selected>6 циклов</option>
+          <option value="10">10 циклов</option>
+        </select>
+        <button class="btn warn" id="btn-iac-output-test">Actuator test</button>
+        <button class="btn warn" id="btn-iac-target-test">Тест реакции на работающем</button>
+      </div>
+    </div>
+
+    <div class="iac-control-group">
+      <h3>Управление и обучение</h3>
+      <p>Кнопки меняют сервисную коррекцию целевого холостого хода на один шаг (обычно 16 об/мин). Это не прямое управление фазами шагового мотора.</p>
+      <div class="iac-row">
+        <button class="btn" id="btn-iac-increase">Больше воздуха / +1 шаг</button>
+        <button class="btn" id="btn-iac-decrease">Меньше воздуха / −1 шаг</button>
+        <button class="btn danger" id="btn-iac-reset">Сбросить обучение РХХ</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="iac-result" id="iac-result">
+    <div class="iac-result-empty">Анализ ещё не выполнялся. Для жалобы на провалы запустите «Полный анализ РХХ» на прогретом работающем двигателе.</div>
+  </div>
+
+  <details class="iac-help">
+    <summary>Что означают параметры и как правильно адаптировать РХХ</summary>
+    <div class="iac-help-grid">
+      <div>
+        <h4>Параметры</h4>
+        <ul>
+          <li><b>Цель ХХ</b> — обороты, которые ЭБУ хочет удержать. Она повышается на холодном двигателе, при нагрузке генератора и кондиционере.</li>
+          <li><b>Ошибка</b> — фактические обороты минус цель. Отрицательное значение: двигатель недотягивает; положительное: обороты завышены.</li>
+          <li><b>Заполнение/RCO</b> — насколько ЭБУ открывает регулятор. Ориентир на прогретом ХХ обычно 6–22%, но точное значение зависит от прошивки и нагрузки.</li>
+          <li><b>Обучение</b> — долговременное смещение регулятора. Большой плюс: ЭБУ постоянно добавляет воздух. Большой минус: вынужден закрывать РХХ из-за лишнего воздуха.</li>
+          <li><b>Шаги открытия/закрытия</b> — сервисные счётчики шагового клапана из рамки 21 AB. Они полезны для наблюдения реакции, но не являются миллиметрами хода штока.</li>
+        </ul>
+      </div>
+      <div>
+        <h4>Адаптация после чистки/замены</h4>
+        <ol>
+          <li>Подключитесь при включённом зажигании и заглушённом двигателе.</li>
+          <li>Выполните «Сбросить обучение РХХ» (для Sirius/EMS3132 отправляется 11 80, а не полный сброс 11 FF).</li>
+          <li>Выключите зажигание на 10–15 секунд.</li>
+          <li>Запустите двигатель, выключите фары, обогревы и кондиционер, прогрейте до 80–90 °C.</li>
+          <li>Оставьте двигатель на холостом ходу 5–10 минут, не трогая педаль газа.</li>
+          <li>Повторите анализ и сравните обучение, RCO, провалы и стабильность.</li>
+        </ol>
+      </div>
+      <div>
+        <h4>Важное ограничение</h4>
+        <p>В заводском протоколе Sirius/EMS3132 нет безопасной отдельной команды «выдвинуть шток» или «задвинуть шток». Actuator test заставляет ЭБУ прогонять клапан, а кнопки ±1 шаг меняют целевые обороты, после чего ЭБУ сам перемещает регулятор. Поэтому приложение честно показывает именно эти операции и не имитирует несуществующее прямое управление.</p>
+      </div>
+    </div>
+  </details>
+</section>
+
+<div class="modal" id="iac-modal" hidden>
+  <div class="modal-backdrop"></div>
+  <div class="modal-card iac-modal-card">
+    <button class="modal-close" id="iac-modal-close" title="Закрыть">×</button>
+    <h2 id="iac-modal-title">Операция РХХ</h2>
+    <p id="iac-modal-text"></p>
+    <div class="safety-list" id="iac-modal-checks"></div>
+    <div class="modal-actions">
+      <button class="btn btn-ghost" id="iac-modal-cancel">Отмена</button>
+      <button class="btn danger" id="iac-modal-confirm" disabled>Подтверждаю и выполняю</button>
+    </div>
+  </div>
+</div>

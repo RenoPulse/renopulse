@@ -49,6 +49,17 @@ export async function handleApi(
             },
           });
         }
+        case "/api/iac/samples.csv": {
+          const csv = session.iacCsv();
+          if (!csv) return json({ ok: false, error: "CSV РХХ пока пуст — выполните анализ или тест" }, 404);
+          return new Response(csv, {
+            headers: {
+              "Content-Type": "text/csv; charset=utf-8",
+              "Content-Disposition": `attachment; filename=renopulse-iac-${new Date().toISOString().replace(/[:.]/g, "-")}.csv`,
+              "Cache-Control": "no-store",
+            },
+          });
+        }
         case "/api/report":
           return new Response(buildDiagnosticReport(session.state, session.recentLogs()), {
             headers: {
@@ -155,6 +166,44 @@ export async function handleApi(
         const result = await session.resetAdaptations({ confirm: true });
         return json({ ok: true, result, state: session.state });
       }
+
+      case "/api/iac/analysis/start": {
+        const body = await readJson<{ seconds?: number }>(request);
+        session.startIacAnalysis({ seconds: body.seconds });
+        return json({ ok: true, state: session.state });
+      }
+
+      case "/api/iac/output-test/start": {
+        const body = await readJson<{ cycles?: number; confirm?: boolean }>(request);
+        if (body.confirm !== true) throw new Error("Требуется явное подтверждение actuator test РХХ");
+        session.startIacOutputTest({ cycles: body.cycles, confirm: true });
+        return json({ ok: true, state: session.state });
+      }
+
+      case "/api/iac/target-test/start": {
+        const body = await readJson<{ steps?: number; confirm?: boolean }>(request);
+        if (body.confirm !== true) throw new Error("Требуется явное подтверждение активного теста РХХ");
+        session.startIacTargetTest({ steps: body.steps, confirm: true });
+        return json({ ok: true, state: session.state });
+      }
+
+      case "/api/iac/target-step": {
+        const body = await readJson<{ direction?: "increase" | "decrease"; confirm?: boolean }>(request);
+        if (body.confirm !== true) throw new Error("Требуется явное подтверждение изменения коррекции холостого хода");
+        session.startIacTargetStep({ direction: body.direction, confirm: true });
+        return json({ ok: true, state: session.state });
+      }
+
+      case "/api/iac/adaptation/reset": {
+        const body = await readJson<{ confirm?: boolean }>(request);
+        if (body.confirm !== true) throw new Error("Требуется явное подтверждение сброса обучения РХХ");
+        session.resetIacAdaptation({ confirm: true });
+        return json({ ok: true, state: session.state });
+      }
+
+      case "/api/iac/cancel":
+        session.cancelIacOperation();
+        return json({ ok: true, state: session.state });
 
       case "/api/recording/start":
         session.startRecording();

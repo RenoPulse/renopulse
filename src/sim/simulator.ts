@@ -20,6 +20,15 @@ export class SimulatedTransport implements Transport {
   private header = "8110F1";
   private voltage = 12.4;
   private coolant = 88.5;
+  private engineRunning = false;
+  private rpm = 0;
+  private targetRpm = 750;
+  private iacDuty = 14.5;
+  private iacAdaptation = 1.2;
+  private iacCorrectionRpm = 0;
+  private iacOpenSteps = 18;
+  private iacCloseSteps = 12;
+  private iacOutputUntil = 0;
   private fan: 0 | 1 | 2 = 0;
   private fanUntil = 0;
   private storedDtcs = ["P0420", "P0135"];
@@ -61,12 +70,19 @@ export class SimulatedTransport implements Transport {
     if (!this.opened) return;
     const now = Date.now();
     if (this.fan && now > this.fanUntil) this.fan = 0;
+    if (this.engineRunning) {
+      const wave = Math.sin(now / 1700) * 18 + Math.sin(now / 5100) * 10;
+      this.rpm = Math.max(620, Math.round(this.targetRpm + wave + (Math.random() - 0.5) * 8));
+      this.iacDuty = Math.max(5, Math.min(32, this.iacDuty + (this.targetRpm - this.rpm) * 0.006 + (Math.random() - 0.5) * 0.25));
+      this.voltage = this.fan ? 13.7 : 14.1;
+    } else {
+      this.rpm = 0;
+      this.voltage = this.fan ? 12.1 : 12.4;
+    }
     if (this.fan) {
       this.coolant = Math.max(68, this.coolant - 0.18);
-      this.voltage = 12.1;
     } else {
       this.coolant = Math.min(93, this.coolant + 0.03);
-      this.voltage = 12.4;
     }
   }
 
@@ -119,6 +135,14 @@ export class SimulatedTransport implements Transport {
       return this.emit(["OK"]);
     }
     if (at === "ATIGN") return this.emit(["ON"]);
+    if (at === "ATRPENGINEON") {
+      this.engineRunning = true;
+      return this.emit(["OK"]);
+    }
+    if (at === "ATRPENGINEOFF") {
+      this.engineRunning = false;
+      return this.emit(["OK"]);
+    }
     if (at === "ATRV") return this.emit([`${this.voltage.toFixed(1)}V`]);
     this.emit(["?"]);
   }
@@ -191,6 +215,27 @@ export class SimulatedTransport implements Transport {
         return this.emit(["61 81 " + asciiBytes(VIN)]);
       case "11FF":
         return this.emit(["51 FF"]);
+      case "1180":
+        this.iacAdaptation = 0;
+        return this.emit(["51 80"]);
+      case "3BD110":
+        this.iacCorrectionRpm += 16;
+        this.targetRpm += 16;
+        this.iacDuty = Math.min(34, this.iacDuty + 1.2);
+        return this.emit(["7B D1"]);
+      case "3BD120":
+        this.iacCorrectionRpm = Math.max(0, this.iacCorrectionRpm - 16);
+        this.targetRpm = Math.max(700, this.targetRpm - 16);
+        this.iacDuty = Math.max(5, this.iacDuty - 1.2);
+        return this.emit(["7B D1"]);
+      case "21AB":
+        return this.emit([this.iacFrame12()]);
+      case "21A9":
+        return this.emit([this.iacFrame10()]);
+      case "21A2":
+        return this.emit(["61 A2 04 00 02"]);
+      case "21A1":
+        return this.emit(["61 A1 " + Array(20).fill("00").join(" ")]);
       case "18FF00FF":
         return this.emit([
           this.storedDtcs.length
@@ -220,6 +265,7 @@ export class SimulatedTransport implements Transport {
     return {
       coolant: this.coolant,
       voltage: this.voltage,
+      rpm: this.rpm,
       storedDtcs: this.storedDtcs,
       permanentDtcs: this.permanentDtcs,
     };
@@ -245,7 +291,26 @@ export class SimulatedTransport implements Transport {
 
   private handleKwpOutput(hex: string): void {
     const id = hex.slice(2, 4);
+    const command = hex.slice(4, 6);
     const cycles = parseInt(hex.slice(6, 8), 16);
+
+    if (id === "83") {
+      if (command === "00") {
+        this.iacOutputUntil = Date.now() + Math.max(1, cycles) * 500;
+        this.iacOpenSteps = Math.min(80, this.iacOpenSteps + cycles);
+        this.iacCloseSteps = Math.max(0, this.iacCloseSteps - 1);
+        return this.emit(["70 83 01"]);
+      }
+      if (command === "01") {
+        return this.emit([Date.now() < this.iacOutputUntil ? "70 83 01" : "70 83 02"]);
+      }
+      if (command === "11") {
+        this.iacOutputUntil = 0;
+        return this.emit(["70 83 11"]);
+      }
+      return this.emit(["7F 30 12"]);
+    }
+
     if (id !== "9F" && id !== "A0") {
       return this.emit(["7F 30 12"]);
     }
@@ -257,6 +322,33 @@ export class SimulatedTransport implements Transport {
       this.fanUntil = Date.now() + Math.max(1, cycles) * 500;
     }
     this.emit([`70 ${id} 00 ${hex.slice(6, 8)}`]);
+  }
+
+  private iacFrame12(): string {
+    const rpmRaw = Math.round(this.rpm);
+    const targetRaw = Math.round(this.targetRpm);
+    const adaptationRaw = Math.round(this.iacAdaptation / 0.392) & 0xff;
+    const dutyRaw = Math.round(this.iacDuty / 0.392) & 0xff;
+    const correctionRaw = Math.max(0, Math.round(this.iacCorrectionRpm / 16)) & 0xff;
+    return [
+      "61 AB",
+      hexByte(rpmRaw >> 8), hexByte(rpmRaw & 0xff),
+      hexByte(targetRaw >> 8), hexByte(targetRaw & 0xff),
+      "2E", hexByte(adaptationRaw), hexByte(dutyRaw), hexByte(correctionRaw),
+      hexByte(this.iacOpenSteps), hexByte(this.iacCloseSteps),
+    ].join(" ");
+  }
+
+  private iacFrame10(): string {
+    const rpmRaw = Math.round(this.rpm);
+    const voltageRaw = Math.round((this.voltage - 8) / 0.032) & 0xff;
+    const coolantRaw = Math.round((this.coolant + 40) / 0.625) & 0xff;
+    return [
+      "61 A9",
+      hexByte(rpmRaw >> 8), hexByte(rpmRaw & 0xff),
+      hexByte(voltageRaw), "5A", "04", hexByte(coolantRaw), "70",
+      "32", "30", "00", "20", "64", "00", "00",
+    ].join(" ");
   }
 
   private handleRoutine(hex: string): void {

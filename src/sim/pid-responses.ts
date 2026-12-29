@@ -2,6 +2,7 @@ import { hexByte } from "../util";
 import { dtcBytes, supportedPidMask } from "./data";
 
 export interface SimulatorPidState {
+  rpm?: number;
   coolant: number;
   voltage: number;
   storedDtcs: string[];
@@ -35,8 +36,10 @@ export function pidResponse(pid: string, state: SimulatorPidState): string[] {
         return ["41 0A 96"];
       case "0B":
         return ["41 0B 2D"];
-      case "0C":
-        return ["41 0C 00 00"];
+      case "0C": {
+        const raw = Math.round((state.rpm ?? 0) * 4);
+        return [`41 0C ${hexByte(raw >> 8)} ${hexByte(raw & 0xff)}`];
+      }
       case "0D":
         return ["41 0D 00"];
       case "0E":
