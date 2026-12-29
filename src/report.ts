@@ -64,6 +64,44 @@ export function buildDiagnosticReport(state: VehicleState, logs: LogEntry[]): st
         .join("")
     : "";
 
+  const iac = state.iac;
+  const iacLiveRows = iac
+    ? `<tr><th>Целевой ХХ</th><td>${numberText(iac.live.targetRpm, 0)} об/мин</td></tr>
+       <tr><th>Ошибка ХХ</th><td>${numberText(iac.live.deltaRpm, 0)} об/мин</td></tr>
+       <tr><th>Заполнение/RCO РХХ</th><td>${numberText(iac.live.duty, 1)} %</td></tr>
+       <tr><th>Обучение РХХ</th><td>${numberText(iac.live.adaptation, 1)} %</td></tr>
+       <tr><th>Шаги открытия/закрытия</th><td>${iac.live.openSteps ?? "—"} / ${iac.live.closeSteps ?? "—"}</td></tr>
+       <tr><th>Интеграл RCO</th><td>${iac.live.integral ?? "—"}</td></tr>
+       <tr><th>Регуляция / педаль / ускоренный ХХ</th><td>${[
+         iac.live.idleActive === undefined ? "регуляция —" : iac.live.idleActive ? "регуляция активна" : "регуляция неактивна",
+         iac.live.throttleReleased === undefined ? "педаль —" : iac.live.throttleReleased ? "педаль отпущена" : "педаль нажата",
+         iac.live.acceleratedIdle === undefined ? "ускоренный ХХ —" : iac.live.acceleratedIdle ? "ускоренный ХХ запрошен" : "ускоренный ХХ не запрошен",
+       ].join("; ")}</td></tr>
+       <tr><th>Сервисная коррекция</th><td>${numberText(iac.live.aftersalesCorrectionRpm, 0)} об/мин</td></tr>
+       <tr><th>Цепь РХХ</th><td>${[
+         ["неисправность", iac.live.circuit.present],
+         ["обрыв", iac.live.circuit.openCircuit],
+         ["КЗ на массу", iac.live.circuit.shortToGround],
+         ["КЗ на +", iac.live.circuit.shortToBattery],
+         ["в памяти", iac.live.circuit.memorized],
+       ].map(([name, value]) => `${name}: ${value === undefined ? "—" : value ? "да" : "нет"}`).join("; ")}</td></tr>`
+    : "";
+
+  const iacAnalysisRows = iac?.lastAnalysis
+    ? `<tr><th>Стабильность ±25 об/мин</th><td>${numberText((iac.lastAnalysis.stats.within25Share ?? 0) * 100, 0)}%</td></tr>
+       <tr><th>Провалы</th><td>${iac.lastAnalysis.stats.dropCount}</td></tr>
+       <tr><th>Худший провал</th><td>${numberText(iac.lastAnalysis.stats.worstDropRpm, 0)} об/мин</td></tr>
+       <tr><th>Средняя ошибка</th><td>${numberText(iac.lastAnalysis.stats.deltaMean, 0)} об/мин</td></tr>
+       <tr><th>Средний RCO</th><td>${numberText(iac.lastAnalysis.stats.dutyMean, 1)}%</td></tr>
+       <tr><th>Среднее обучение</th><td>${numberText(iac.lastAnalysis.stats.adaptationMean, 1)}%</td></tr>
+       <tr><th>Среднее напряжение / ОЖ</th><td>${numberText(iac.lastAnalysis.stats.voltageMean, 1)} В / ${numberText(iac.lastAnalysis.stats.coolantMean, 0)} °C</td></tr>
+       <tr><th>Колебания</th><td>${iac.lastAnalysis.stats.oscillationCount}</td></tr>
+       <tr><th>Источник/точки</th><td>${iac.lastAnalysis.source === "native" ? "заводские рамки Renault" : "стандартный OBD"} / ${iac.lastAnalysis.stats.samples}</td></tr>`
+    : "";
+  const iacFindings = iac?.lastAnalysis?.findings.length
+    ? `<ul>${iac.lastAnalysis.findings.map((finding) => `<li class="${finding.severity === "critical" ? "bad" : finding.severity === "warn" ? "warn" : finding.severity === "ok" ? "ok" : ""}"><b>${escapeHtml(finding.title)}</b> — ${escapeHtml(finding.text)}</li>`).join("")}</ul>`
+    : "";
+
   const importantLogs = logs
     .filter((entry) => entry.level !== "tx" && entry.level !== "rx")
     .slice(-120)
@@ -119,6 +157,9 @@ ${state.dtcs.supported === false ? `<p class="bad">ЭБУ отклонил се�
 
 <h2>Freeze frame</h2>
 ${freeze.dtc ? `<p>Freeze frame сохранён для <b class="mono">${escapeHtml(freeze.dtc)}</b> — ${escapeHtml(dtcDescription(freeze.dtc))}; raw <span class="mono">${escapeHtml(freeze.raw ?? "")}</span>, считан ${dateTime(freeze.readAt)}.</p><table><tr><th>Параметр</th><th>Значение</th></tr>${freezeRows || "<tr><td colspan=\"2\" class=\"muted\">нет данных по стандартным PID</td></tr>"}</table>` : `<p class="muted">Freeze frame не сохранён или не поддерживается ЭБУ. Последняя проверка: ${dateTime(freeze.readAt)}.</p>`}
+
+<h2>РХХ / регулятор холостого хода</h2>
+${iac ? `<div class="grid"><section><h3>Текущее состояние</h3><table>${iacLiveRows}</table></section><section><h3>Последний анализ</h3>${iacAnalysisRows ? `<table>${iacAnalysisRows}</table>` : `<p class="muted">Полный анализ ещё не выполнялся.</p>`}${iac?.lastAction ? `<p><b>${escapeHtml(iac.lastAction.message)}</b> — ${dateTime(iac.lastAction.finishedAt)}</p>` : ""}</section></div>${iacFindings}` : `<p class="muted">Модуль РХХ не активен.</p>`}
 
 <h2>Readiness monitors</h2>
 <table><tr><th>Монитор</th><th>Статус</th></tr>${readinessRows}</table>

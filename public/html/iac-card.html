@@ -20,6 +20,9 @@
     <div class="iac-metric"><span>Шаги закрытия</span><b id="iac-close-steps">—</b><small>пас</small></div>
     <div class="iac-metric"><span>Регуляция</span><b id="iac-active">—</b><small>статус</small></div>
     <div class="iac-metric"><span>Сервисная корр.</span><b id="iac-correction">—</b><small>об/мин</small></div>
+    <div class="iac-metric"><span>Интеграл RCO</span><b id="iac-integral">—</b><small>raw</small></div>
+    <div class="iac-metric"><span>Педаль отпущена</span><b id="iac-throttle-released">—</b><small>статус</small></div>
+    <div class="iac-metric"><span>Ускоренный ХХ</span><b id="iac-accelerated">—</b><small>запрос</small></div>
   </div>
 
   <div class="iac-circuit" id="iac-circuit">
@@ -39,7 +42,7 @@
     <div class="iac-progress"><div id="iac-progress-bar"></div></div>
     <div class="iac-op-message" id="iac-op-message"></div>
     <div class="iac-op-command mono" id="iac-op-command"></div>
-    <button class="btn btn-ghost danger" id="btn-iac-cancel">Отменить операцию</button>
+    <button class="btn btn-danger-ghost" id="btn-iac-cancel">Отменить операцию</button>
   </div>
 
   <div class="iac-controls">
@@ -53,7 +56,7 @@
           <option value="60">60 с</option>
           <option value="90">90 с</option>
         </select>
-        <button class="btn primary" id="btn-iac-analysis">Полный анализ РХХ</button>
+        <button class="btn btn-primary" id="btn-iac-analysis">Полный анализ РХХ</button>
         <a class="link-btn" href="/api/iac/samples.csv" download id="iac-csv">CSV</a>
       </div>
     </div>
@@ -67,8 +70,8 @@
           <option value="6" selected>6 циклов</option>
           <option value="10">10 циклов</option>
         </select>
-        <button class="btn warn" id="btn-iac-output-test">Actuator test</button>
-        <button class="btn warn" id="btn-iac-target-test">Тест реакции на работающем</button>
+        <button class="btn btn-warn" id="btn-iac-output-test">Actuator test</button>
+        <button class="btn btn-warn" id="btn-iac-target-test">Тест реакции на работающем</button>
       </div>
     </div>
 
@@ -78,7 +81,7 @@
       <div class="iac-row">
         <button class="btn" id="btn-iac-increase">Больше воздуха / +1 шаг</button>
         <button class="btn" id="btn-iac-decrease">Меньше воздуха / −1 шаг</button>
-        <button class="btn danger" id="btn-iac-reset">Сбросить обучение РХХ</button>
+        <button class="btn btn-danger" id="btn-iac-reset">Сбросить обучение РХХ</button>
       </div>
     </div>
   </div>
@@ -119,16 +122,20 @@
   </details>
 </section>
 
-<div class="modal" id="iac-modal" hidden>
-  <div class="modal-backdrop"></div>
-  <div class="modal-card iac-modal-card">
-    <button class="modal-close" id="iac-modal-close" title="Закрыть">×</button>
-    <h2 id="iac-modal-title">Операция РХХ</h2>
-    <p id="iac-modal-text"></p>
-    <div class="safety-list" id="iac-modal-checks"></div>
+<div class="modal-backdrop" id="iac-modal" hidden>
+  <div class="modal iac-modal-card" role="dialog" aria-modal="true" aria-labelledby="iac-modal-title">
+    <div class="modal-head">
+      <h3 id="iac-modal-title">Операция РХХ</h3>
+      <button class="icon-btn" id="iac-modal-close" aria-label="Закрыть">✕</button>
+    </div>
+    <div class="modal-body">
+      <p id="iac-modal-text"></p>
+      <ul class="checklist" id="iac-modal-checks"></ul>
+      <p class="modal-warn">Команды исполнительных механизмов выполняются на вашем автомобиле. Проверьте условия и не прерывайте операцию без необходимости.</p>
+    </div>
     <div class="modal-actions">
       <button class="btn btn-ghost" id="iac-modal-cancel">Отмена</button>
-      <button class="btn danger" id="iac-modal-confirm" disabled>Подтверждаю и выполняю</button>
+      <button class="btn btn-danger" id="iac-modal-confirm" disabled>Подтверждаю и выполняю</button>
     </div>
   </div>
 </div>

@@ -38,10 +38,14 @@ function renderAnalysis(analysis) {
   const rows = [
     ["Стабильность ±25", pct(stats.within25Share)],
     ["Провалы", String(stats.dropCount ?? 0)],
+    ["Худший провал", stats.worstDropRpm === undefined ? "—" : `${num(stats.worstDropRpm, 0)} об/мин`],
+    ["Стабильность ±50", pct(stats.within50Share)],
     ["Средняя ошибка", stats.deltaMean === undefined ? "—" : `${num(stats.deltaMean, 0)} об/мин`],
     ["Средний RCO", stats.dutyMean === undefined ? "—" : `${num(stats.dutyMean, 1)} %`],
     ["Обучение", stats.adaptationMean === undefined ? "—" : `${num(stats.adaptationMean, 1)} %`],
     ["Обороты min/max", `${num(stats.rpmMin, 0)} / ${num(stats.rpmMax, 0)}`],
+    ["Напряжение", stats.voltageMean === undefined ? "—" : `${num(stats.voltageMean, 1)} В`],
+    ["Температура ОЖ", stats.coolantMean === undefined ? "—" : `${num(stats.coolantMean, 0)} °C`],
     ["Колебания", String(stats.oscillationCount ?? 0)],
     ["Точек", `${stats.samples ?? 0} (${analysis.source === "native" ? "native" : "OBD"})`],
   ];
@@ -98,6 +102,9 @@ export function renderIac() {
   value("iac-close-steps", live.closeSteps === undefined ? "—" : num(live.closeSteps, 0));
   value("iac-active", live.idleActive === undefined ? "—" : live.idleActive ? "активна" : "неактивна", live.idleActive ? "good" : "");
   value("iac-correction", live.aftersalesCorrectionRpm === undefined ? "—" : num(live.aftersalesCorrectionRpm, 0));
+  value("iac-integral", live.integral === undefined ? "—" : num(live.integral, 0));
+  value("iac-throttle-released", live.throttleReleased === undefined ? "—" : live.throttleReleased ? "да" : "нет", live.throttleReleased ? "good" : live.throttleReleased === false ? "warn" : "");
+  value("iac-accelerated", live.acceleratedIdle === undefined ? "—" : live.acceleratedIdle ? "да" : "нет", live.acceleratedIdle ? "warn" : "");
 
   const labels = {
     present: "неисправность",
@@ -143,7 +150,10 @@ export function renderIac() {
   $("btn-iac-reset").disabled = blocked || !configured;
 
   const result = $("iac-result");
-  if (iac.lastAnalysis) {
+  const showAction = iac.lastAction && (!iac.lastAnalysis || iac.lastAction.finishedAt > iac.lastAnalysis.finishedAt);
+  if (showAction) {
+    result.innerHTML = renderAction(iac.lastAction);
+  } else if (iac.lastAnalysis) {
     result.innerHTML = renderAnalysis(iac.lastAnalysis);
   } else if (iac.lastAction) {
     result.innerHTML = renderAction(iac.lastAction);

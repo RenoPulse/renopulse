@@ -9,14 +9,13 @@ import type {
   IacActionResult,
   IacAnalysisResult,
   IacConfig,
-  IacLiveState,
   IacOperationKind,
   IacSample,
 } from "../types";
 import { bytesToHex, clamp, hexByte, normalizeHex, round, sleep } from "../util";
 import { analyzeIacSamples } from "./iac-metrics";
 import { VehicleFan } from "./session-fan";
-import { findResponse, negativeResponseCode, nrcText, serviceResponseBytes } from "./session-helpers";
+import { findResponse, nrcText, serviceResponseBytes } from "./session-helpers";
 
 interface IacRunControl {
   readonly cancelRequested: boolean;
@@ -54,10 +53,12 @@ function positiveService(result: ElmResult, service: number): number[] {
 
 function bit(data: number[], firstByte: number, bitOffset: number): boolean | undefined {
   // DDT FirstByte считается от SID и 1-based: byte 3 = первый байт после 61 xx.
+  // В Sirius/EMS3132 Requests Endian="Big": BitOffset однобитового параметра
+  // отсчитывается от старшего бита байта, то есть offset 0 = маска 0x80.
   const index = firstByte - 3;
   const value = data[index];
-  if (value === undefined) return undefined;
-  return ((value >> bitOffset) & 1) !== 0;
+  if (value === undefined || bitOffset < 0 || bitOffset > 7) return undefined;
+  return ((value >> (7 - bitOffset)) & 1) !== 0;
 }
 
 function u16(data: number[], index: number): number | undefined {
@@ -353,7 +354,7 @@ export class VehicleIac extends VehicleFan {
       source: "native",
       rpm,
       targetRpm,
-      deltaRpm: rpm !== undefined && targetRpm !== undefined ? rpm - targetRpm : undefined,
+      deltaRpm: rpm !== undefined && rpm > 250 && targetRpm !== undefined ? rpm - targetRpm : undefined,
       integral,
       adaptation: adaptationRaw === undefined ? undefined : round(adaptationRaw * 0.392, 2),
       duty: dutyRaw === undefined ? undefined : round(dutyRaw * 0.392, 2),
@@ -362,6 +363,7 @@ export class VehicleIac extends VehicleFan {
       closeSteps: data[9],
     };
     this.applyIacSample(sample);
+    if (rpm !== undefined && rpm <= 250) delete this.state.iac.live.deltaRpm;
     this.state.iac.live.nativeSupported = true;
     return sample;
   }
@@ -369,12 +371,22 @@ export class VehicleIac extends VehicleFan {
   /** Trame 10 / 21 A9: RPM, напряжение, давление, дроссель и температуры. */
   private async readIacEngineSnapshot(elm: Elm327Client): Promise<Partial<IacSample> | null> {
     const data = await this.readNativeData(elm, "21 A9", 0xa9, 1800);
-    if (!data || data.length < 10) return null;
+    if (!data || data.length < 11) return null;
+    const throttleDeg = data[4] === undefined ? undefined : data[4] * 0.4;
+    // В отличие от измеренного положения, обученное закрытое положение в XML уже задано в градусах без Step.
+    const learnedClosedDeg = data[10];
+    // В native-рамке это градусы потенциометра, а не OBD-проценты. Приводим
+    // к приблизительным процентам относительно обученного закрытого положения,
+    // чтобы не смешивать единицы в общем интерфейсе.
+    const throttle =
+      throttleDeg === undefined
+        ? undefined
+        : round(clamp(((throttleDeg - (learnedClosedDeg ?? 8)) / Math.max(45, 82 - (learnedClosedDeg ?? 8))) * 100, 0, 100), 1);
     return {
       rpm: u16(data, 0),
       voltage: data[2] === undefined ? undefined : round(data[2] * 0.032 + 8, 2),
       map: data[3] === undefined ? undefined : round(data[3] * 3.7 + 103, 1),
-      throttle: data[4] === undefined ? undefined : round(data[4] * 0.4, 1),
+      throttle,
       coolant: data[5] === undefined ? undefined : round(data[5] * 0.625 - 40, 1),
       speed: data[9],
     };
@@ -479,8 +491,9 @@ export class VehicleIac extends VehicleFan {
     // используем типовую цель профиля, но явно помечаем это в интерфейсе.
     const nominal = this.profile?.iac?.nominalIdleRpm ?? 750;
     sample.targetRpm = nominal;
-    sample.deltaRpm = rpm - nominal;
+    sample.deltaRpm = rpm > 250 ? rpm - nominal : undefined;
     this.applyIacSample(sample);
+    if (rpm <= 250) delete this.state.iac.live.deltaRpm;
     return sample;
   }
 
@@ -588,6 +601,26 @@ export class VehicleIac extends VehicleFan {
         normalDutyMax: this.profile?.iac?.normalDutyMax,
         nominalIdleRpm: this.profile?.iac?.nominalIdleRpm,
       });
+      const circuit = this.state.iac.live.circuit;
+      const circuitProblems = [
+        circuit.present ? "активная неисправность регулятора" : "",
+        circuit.openCircuit ? "обрыв цепи" : "",
+        circuit.shortToGround ? "замыкание на массу" : "",
+        circuit.shortToBattery ? "замыкание на +АКБ" : "",
+      ].filter(Boolean);
+      if (circuitProblems.length) {
+        result.findings.unshift({
+          severity: "critical",
+          title: "ЭБУ видит электрическую неисправность цепи РХХ",
+          text: `Зафиксировано: ${circuitProblems.join(", ")}. Сначала проверьте разъём, проводку и сопротивление обмоток шагового клапана; корректная регулировка холостого хода при такой неисправности невозможна.`,
+        });
+      } else if (circuit.memorized) {
+        result.findings.unshift({
+          severity: "warn",
+          title: "В памяти ЭБУ есть неисправность цепи РХХ",
+          text: "Активной электрической неисправности сейчас нет, но она была записана ранее. Проверьте окисление контактов и периодический обрыв разъёма/проводки.",
+        });
+      }
       this.state.iac.lastAnalysis = result;
       control.progress(1, "Готово", result.valid ? "Анализ завершён" : "Анализ завершён с ограничениями");
       return result;
@@ -734,10 +767,10 @@ export class VehicleIac extends VehicleFan {
       throw new Error("Активный тест выполняется только на работающем двигателе на холостом ходу");
     }
 
-    const baseline = await this.collectIacSamples(elm, 4, control, "Исходная точка", 0.04, 0.18);
     let applied = 0;
     const details: string[] = [];
     try {
+      const baseline = await this.collectIacSamples(elm, 4, control, "Исходная точка", 0.04, 0.18);
       for (let i = 0; i < steps; i++) {
         await this.writeIdleCorrection(elm, config.idleIncrease!, control, "Увеличение цели");
         applied++;
@@ -746,7 +779,8 @@ export class VehicleIac extends VehicleFan {
       details.push(`Целевой холостой ход временно увеличен на ${steps * (config.idleStepRpm ?? 16)} об/мин сервисной коррекцией.`);
 
       const elevated = await this.collectIacSamples(elm, 7, control, "Наблюдение реакции", 0.24, 0.46);
-      for (let i = 0; i < applied; i++) {
+      const restoreCount = applied;
+      for (let i = 0; i < restoreCount; i++) {
         await this.writeIdleCorrection(elm, config.idleDecrease!, control, "Восстановление коррекции");
         applied--;
         await control.pause(300);

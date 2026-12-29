@@ -97,9 +97,8 @@ export function openIacModal(action) {
   const box = $("iac-modal-checks");
   box.innerHTML = "";
   for (const label of config.checks) {
-    const item = document.createElement("label");
-    item.className = "safety-item";
-    item.innerHTML = `<input type="checkbox" data-iac-check /><span>${label}</span>`;
+    const item = document.createElement("li");
+    item.innerHTML = `<label><input type="checkbox" data-iac-check /> ${label}</label>`;
     box.appendChild(item);
   }
   for (const checkbox of box.querySelectorAll("[data-iac-check]")) {

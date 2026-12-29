@@ -91,7 +91,7 @@ export function bindEvents() {
   $("iac-modal-cancel").addEventListener("click", closeIacModal);
   $("iac-modal-confirm").addEventListener("click", confirmIacAction);
   $("iac-modal").addEventListener("click", (event) => {
-    if (event.target === $("iac-modal") || event.target.classList.contains("modal-backdrop")) closeIacModal();
+    if (event.target === $("iac-modal")) closeIacModal();
   });
 
   $("fan-low").addEventListener("click", () => openFanModal(1));

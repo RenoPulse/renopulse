@@ -137,10 +137,14 @@ export class SimulatedTransport implements Transport {
     if (at === "ATIGN") return this.emit(["ON"]);
     if (at === "ATRPENGINEON") {
       this.engineRunning = true;
+      this.rpm = this.targetRpm;
+      this.voltage = 14.1;
       return this.emit(["OK"]);
     }
     if (at === "ATRPENGINEOFF") {
       this.engineRunning = false;
+      this.rpm = 0;
+      this.voltage = 12.4;
       return this.emit(["OK"]);
     }
     if (at === "ATRV") return this.emit([`${this.voltage.toFixed(1)}V`]);
@@ -233,7 +237,7 @@ export class SimulatedTransport implements Transport {
       case "21A9":
         return this.emit([this.iacFrame10()]);
       case "21A2":
-        return this.emit(["61 A2 04 00 02"]);
+        return this.emit(["61 A2 20 00 40"]);
       case "21A1":
         return this.emit(["61 A1 " + Array(20).fill("00").join(" ")]);
       case "18FF00FF":
@@ -346,8 +350,8 @@ export class SimulatedTransport implements Transport {
     return [
       "61 A9",
       hexByte(rpmRaw >> 8), hexByte(rpmRaw & 0xff),
-      hexByte(voltageRaw), "5A", "04", hexByte(coolantRaw), "70",
-      "32", "30", "00", "20", "64", "00", "00",
+      hexByte(voltageRaw), "5A", "14", hexByte(coolantRaw), "70",
+      "32", "30", "00", "08", "64", "00", "00",
     ].join(" ");
   }
 

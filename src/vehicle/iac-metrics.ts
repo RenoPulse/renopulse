@@ -127,7 +127,7 @@ export function analyzeIacSamples(
   for (const sample of validSamples) {
     if (sample.rpm === undefined) continue;
     const targetNow = sample.targetRpm ?? stats.targetRpmMean ?? options.nominalIdleRpm ?? 750;
-    const dropping = sample.rpm < Math.min(targetNow - 80, 560);
+    const dropping = sample.rpm < Math.max(targetNow - 80, 560);
     if (dropping && !inDrop) {
       inDrop = true;
       dropStartedAt = sample.time;

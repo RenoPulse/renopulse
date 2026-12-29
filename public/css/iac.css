@@ -336,3 +336,14 @@
   .iac-help-grid { grid-template-columns: 1fr; }
   .iac-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
+
+.btn-warn {
+  border-color: rgba(251,191,36,.28);
+  background: rgba(245,158,11,.12);
+  color: #fde68a;
+}
+
+.btn-warn:hover:not(:disabled) {
+  border-color: rgba(251,191,36,.5);
+  background: rgba(245,158,11,.18);
+}

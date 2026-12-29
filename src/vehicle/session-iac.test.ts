@@ -1,0 +1,185 @@
+import { expect, test } from "bun:test";
+import siriusProfile from "../../profiles/renault-kline-sirius32.json";
+import type { EcuProfile, IacSample } from "../types";
+import { analyzeIacSamples } from "./iac-metrics";
+import { klineSession } from "./session-test-utils";
+
+const ecu = siriusProfile as EcuProfile;
+
+async function waitIac(session: any, timeoutMs = 5000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (session.state.iac.operation.running && Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  expect(session.state.iac.operation.running).toBe(false);
+}
+
+function baseHandler(command: string): string | undefined {
+  if (command === "3E") return "7E";
+  if (command === "21 AB") return "61 AB 00 00 02 EE 2E 05 33 00 12 0C";
+  if (command === "21 A1") return "61 A1 " + Array(20).fill("00").join(" ");
+  return undefined;
+}
+
+test("decodes Sirius/EMS3132 frame 21 AB with DDT byte layout and scaling", async () => {
+  const { session } = klineSession(ecu, (command) => {
+    if (command === "21 AB") return "61 AB 02 EE 02 F6 2E 05 33 02 12 0C";
+    return baseHandler(command);
+  });
+  const sample = await session["readIacNativeSnapshot"](session["elm"]!);
+  expect(sample).not.toBe(null);
+  expect(sample!.rpm).toBe(750);
+  expect(sample!.targetRpm).toBe(758);
+  expect(sample!.deltaRpm).toBe(-8);
+  expect(sample!.integral).toBe(0x2e);
+  expect(sample!.adaptation).toBeCloseTo(1.96, 2);
+  expect(sample!.duty).toBeCloseTo(19.99, 2);
+  expect(sample!.aftersalesCorrectionRpm).toBe(32);
+  expect(sample!.openSteps).toBe(18);
+  expect(sample!.closeSteps).toBe(12);
+  expect(session.state.iac.live.nativeSupported).toBe(true);
+  expect(session.state.live.rpm).toBe(750);
+});
+
+
+test("decodes Sirius big-endian bit offsets for idle flags and output faults", async () => {
+  const { session } = klineSession(ecu, (command) => {
+    if (command === "21 A2") return "61 A2 20 20 40";
+    if (command === "21 A1") {
+      const data = Array(20).fill("00");
+      data[15] = "80"; // byte 18, BitOffset 0: короткое на +АКБ
+      data[16] = "80"; // byte 19: короткое на массу
+      data[17] = "80"; // byte 20: обрыв
+      data[18] = "80"; // byte 21: активная неисправность
+      data[19] = "80"; // byte 22: неисправность в памяти
+      return "61 A1 " + data.join(" ");
+    }
+    return baseHandler(command);
+  });
+
+  const flags = await session["readIacFlags"](session["elm"]!);
+  expect(flags).toMatchObject({
+    throttleReleased: true,
+    acceleratedIdle: true,
+    idleActive: true,
+  });
+  expect(await session["readIacOutputFaults"](session["elm"]!)).toBe(true);
+  expect(session.state.iac.live.circuit).toMatchObject({
+    shortToBattery: true,
+    shortToGround: true,
+    openCircuit: true,
+    present: true,
+    memorized: true,
+  });
+});
+
+test("IAC adaptation reset uses point command 11 80, not global 11 FF", async () => {
+  const { session, commands } = klineSession(ecu, (command) => {
+    if (command === "11 80") return "51 80";
+    return baseHandler(command);
+  });
+
+  session.resetIacAdaptation({ confirm: true });
+  await waitIac(session);
+
+  expect(session.state.iac.operation.phase).toBe("Готово");
+  expect(commands).toContain("11 80");
+  expect(commands).not.toContain("11 FF");
+  expect(session.state.iac.lastAction?.ok).toBe(true);
+  expect(session.state.iac.lastAction?.message).toContain("11 80");
+});
+
+test("output test uses documented Sirius Output Control start/status/stop sequence", async () => {
+  const { session, commands } = klineSession(ecu, (command) => {
+    if (command === "30 83 00 02") return "70 83 01";
+    if (command === "30 83 01 00") return "70 83 02";
+    if (command === "30 83 11 00") return "70 83 11";
+    return baseHandler(command);
+  });
+
+  session.startIacOutputTest({ cycles: 2, confirm: true });
+  await waitIac(session);
+
+  expect(session.state.iac.operation.phase).toBe("Готово");
+  expect(commands).toContain("30 83 00 02");
+  expect(commands).toContain("30 83 01 00");
+  expect(commands).toContain("30 83 11 00");
+  expect(commands.indexOf("30 83 00 02")).toBeLessThan(commands.indexOf("30 83 11 00"));
+  expect(session.state.iac.lastAction?.ok).toBe(true);
+});
+
+test("target step sends documented correction command and requires confirmation", async () => {
+  const { session, commands } = klineSession(ecu, (command) => {
+    if (command === "3B D1 10") return "7B D1";
+    return baseHandler(command);
+  });
+
+  expect(() => session.startIacTargetStep({ direction: "increase" })).toThrow("подтверждения");
+  session.startIacTargetStep({ direction: "increase", confirm: true });
+  await waitIac(session);
+
+  expect(commands).toContain("3B D1 10");
+  expect(session.state.iac.lastAction?.ok).toBe(true);
+  expect(session.state.iac.operation.phase).toBe("Готово");
+});
+
+
+test("active target test restores exactly the number of applied correction steps", async () => {
+  const { session, commands } = klineSession(ecu, (command) => {
+    if (command === "3B D1 10") return "7B D1";
+    if (command === "3B D1 20") return "7B D1";
+    if (command === "21 AB") return "61 AB 02 EE 02 EE 2E 05 33 00 12 0C";
+    return baseHandler(command);
+  });
+  const sample = (rpm: number): IacSample => ({
+    time: Date.now(),
+    source: "native",
+    rpm,
+    targetRpm: 750,
+    deltaRpm: rpm - 750,
+    throttleReleased: true,
+  });
+  session["collectIacSamples"] = async (_elm: unknown, seconds: number) =>
+    Array.from({ length: 8 }, (_, i) => sample(seconds === 7 ? 785 : 748 + i));
+
+  session.startIacTargetTest({ steps: 2, confirm: true });
+  await waitIac(session);
+
+  expect(commands.filter((c) => c === "3B D1 10")).toHaveLength(2);
+  expect(commands.filter((c) => c === "3B D1 20")).toHaveLength(2);
+  expect(session.state.iac.lastAction?.ok).toBe(true);
+  expect(session.state.iac.operation.phase).toBe("Готово");
+});
+
+test("analysis report detects idle drops, high IAC duty and positive adaptation", () => {
+  const started = Date.now() - 30_000;
+  const samples: IacSample[] = [];
+  for (let i = 0; i < 100; i++) {
+    const dropping = i >= 40 && i < 48;
+    samples.push({
+      time: started + i * 250,
+      source: "native",
+      rpm: dropping ? 500 : 745 + (i % 5) * 3,
+      targetRpm: 750,
+      deltaRpm: dropping ? -250 : (i % 5) * 3 - 5,
+      duty: 28,
+      adaptation: 6.2,
+      openSteps: 30,
+      closeSteps: 8,
+      throttleReleased: true,
+      coolant: 88,
+      voltage: 14.1,
+    });
+  }
+  const result = analyzeIacSamples(samples, started, started + 25_000, {
+    normalDutyMin: 6,
+    normalDutyMax: 22,
+    nominalIdleRpm: 750,
+  });
+  expect(result.valid).toBe(true);
+  expect(result.stats.dropCount).toBe(1);
+  expect(result.stats.worstDropRpm).toBe(500);
+  expect(result.findings.some((f) => f.title.includes("провалы"))).toBe(true);
+  expect(result.findings.some((f) => f.title.includes("аномально высокое"))).toBe(true);
+  expect(result.findings.some((f) => f.title.includes("сторону открытия"))).toBe(true);
+});
