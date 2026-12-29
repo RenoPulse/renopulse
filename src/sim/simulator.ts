@@ -187,6 +187,10 @@ export class SimulatedTransport implements Transport {
         return this.emit(["5A 90 " + asciiBytes(VIN)]);
       case "2180":
         return this.emit(["61 80 " + asciiBytes("S113132000EMS3132")]);
+      case "2181":
+        return this.emit(["61 81 " + asciiBytes(VIN)]);
+      case "11FF":
+        return this.emit(["51 FF"]);
       case "18FF00FF":
         return this.emit([
           this.storedDtcs.length

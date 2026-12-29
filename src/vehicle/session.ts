@@ -15,6 +15,8 @@ import { formatError, logToFile } from "../logging";
 import { SerialTransport, type Transport } from "../serial/transport";
 import { SimulatedTransport } from "../sim/simulator";
 import type {
+  AdaptationResetConfig,
+  AdaptationResetState,
   AdapterInfo,
   ConnectOptions,
   Dtc,
@@ -81,11 +83,12 @@ function initialState(): VehicleState {
     vin: null,
     ecu: null,
     live: {},
-    dtcs: { stored: [], pending: [], permanent: [], readAt: null },
+    dtcs: { stored: [], pending: [], permanent: [], readAt: null, supported: true },
     monitor: { mil: null, dtcCount: null, compressionIgnition: null, readiness: [], readAt: null },
     freezeFrame: { dtc: null, values: {}, raw: null, readAt: null },
     recording: { active: false, startedAt: null, samples: 0, lastSampleAt: null },
     fan: { speed: 0, until: null, total: 0, secondsLeft: 0, command: null, error: null },
+    adaptationReset: { inProgress: false, lastAt: null, lastOk: null, lastMessage: null },
     scanning: false,
     error: null,
     lastUpdate: Date.now(),
@@ -112,6 +115,10 @@ export class VehicleSession {
   private keepaliveTimer: ReturnType<typeof setInterval> | null = null;
   private keepaliveInFlight = false;
   private keepaliveFails = 0;
+  private sessionRecoveryPromise: Promise<boolean> | null = null;
+  private sessionRecoverWarned = false;
+
+  private adaptationResetPromise: Promise<AdaptationResetState> | null = null;
 
   private fanRefreshTimer: ReturnType<typeof setInterval> | null = null;
   private fanTimeout: ReturnType<typeof setTimeout> | null = null;
@@ -203,6 +210,7 @@ export class VehicleSession {
 
     this.profile = profile;
     this.fanIds = {};
+    this.dtcReadable = false;
     this.state = {
       ...initialState(),
       recording: { ...this.state.recording, active: false },
@@ -445,6 +453,7 @@ export class VehicleSession {
   }
 
   async disconnect(): Promise<void> {
+    this.assertAdaptationResetIdle();
     this.stopKeepalive();
     this.stopPolling();
     if (this.recordingActive) this.stopRecording("отключение");
@@ -455,6 +464,7 @@ export class VehicleSession {
     this.elm = null;
     this.transport = null;
     this.supportedPids = null;
+    this.dtcReadable = false;
     if (elm) {
       try {
         await elm.close();
@@ -479,10 +489,12 @@ export class VehicleSession {
     pending: Dtc[];
     permanent: Dtc[];
   }> {
+    this.assertAdaptationResetIdle();
     const elm = this.requireElm();
     if (!(await this.ensureSession(elm))) {
       this.log("warn", "Не удалось восстановить диагностическую сессию для чтения DTC.");
     }
+    this.dtcReadable = false;
     const stored = await this.readDtcService("03", "stored");
     const pending = await this.readDtcService("07", "pending");
     const permanent = await this.readDtcService("0A", "permanent");
@@ -492,7 +504,21 @@ export class VehicleSession {
       pending,
       permanent,
       readAt: Date.now(),
+      supported: this.dtcReadable,
     };
+
+    if (!this.dtcReadable) {
+      this.log(
+        "warn",
+        "ЭБУ не поддерживает стандартное чтение DTC (03/07/0A и KWP 18 отклонены) — пустой список не означает отсутствие ошибок",
+      );
+    } else {
+      const total = stored.length + pending.length + permanent.length;
+      this.log(
+        total ? "warn" : "ok",
+        total ? `Найдено кодов неисправностей: ${total}` : "Коды неисправностей не найдены",
+      );
+    }
 
     await this.readMonitorStatus().catch((error) => {
       this.log("warn", `Статус MIL/readiness: ${error instanceof Error ? error.message : String(error)}`);
@@ -510,7 +536,7 @@ export class VehicleSession {
     if (!this.isPidSupported("01")) return;
 
     const result = await elm.command("01 01", { timeoutMs: 3000, quiet: true });
-    if (!result.ok) return;
+    if (!result.ok || isNegativeResponse(result)) return;
     const bytes = payloadBytes(result);
     const index = findResponse(bytes, 0x41, 0x01);
     if (index < 0) return;
@@ -519,6 +545,7 @@ export class VehicleSession {
 
   private async readFreezeFrame(): Promise<void> {
     const elm = this.requireElm();
+    if (!this.isPidSupported("02")) return;
     const dtcResult = await elm.command("02 02", { timeoutMs: 3000, quiet: true });
     if (!dtcResult.ok) {
       this.state.freezeFrame = { dtc: null, values: {}, raw: null, readAt: Date.now() };
@@ -570,7 +597,13 @@ export class VehicleSession {
       for (const command of KWP_DTC_READ_COMMANDS) {
         const candidate = await elm.command(command, { timeoutMs: 4500 });
         result = candidate;
-        if (candidate.ok && negativeResponseCode(candidate, "18") === undefined) break;
+        if (
+          candidate.ok &&
+          negativeResponseCode(candidate, "18") === undefined &&
+          !isNegativeResponse(candidate)
+        ) {
+          break;
+        }
       }
     }
 
@@ -582,16 +615,21 @@ export class VehicleSession {
 
     const rejection =
       negativeResponseCode(result, service) ?? negativeResponseCode(result, "18");
-    if (rejection !== undefined) {
+    if (rejection !== undefined || isNegativeResponse(result)) {
       if (service !== "03") return [];
-      this.log("warn", `Чтение DTC отклонено ЭБУ: ${nrcText(rejection)}`);
+      this.log(
+        "warn",
+        `Чтение DTC отклонено ЭБУ: ${rejection !== undefined ? nrcText(rejection) : "отрицательный ответ"}`,
+      );
       return [];
     }
 
+    this.dtcReadable = true;
     return parseDtcList(payloadBytes(result), kind);
   }
 
   async clearDtcs(): Promise<void> {
+    this.assertAdaptationResetIdle();
     const elm = this.requireElm();
     if (!(await this.ensureSession(elm))) {
       throw new Error("ЭБУ не отвечает: не удалось восстановить диагностическую сессию.");
@@ -746,6 +784,7 @@ export class VehicleSession {
   }
 
   async startFan(speed: FanSpeed, seconds: number): Promise<void> {
+    this.assertAdaptationResetIdle();
     const elm = this.requireElm();
     if (!this.state.connected) throw new Error("Сначала подключитесь к автомобилю");
     const profile = this.profile;
@@ -1165,10 +1204,13 @@ export class VehicleSession {
 
     if (this.keepaliveFails >= 2) {
       const recovered = await this.recoverSession();
-      if (!recovered) {
-        // Если ЭБУ не поддерживает TesterPresent, не спамим шину.
-        this.stopKeepalive();
-        this.log("info", "Автоподдержка сессии отключена: ЭБУ не ответил на TesterPresent.");
+      this.keepaliveFails = 0;
+      if (!recovered && !this.sessionRecoverWarned) {
+        this.sessionRecoverWarned = true;
+        this.log(
+          "warn",
+          "Сессия ЭБУ потеряна и пока не восстановлена — фоновое восстановление продолжается.",
+        );
       }
     }
   }
@@ -1183,6 +1225,9 @@ export class VehicleSession {
     if (!profile || !isKlineProtocol(this.currentProtocol())) return true;
     const testerPresent = profile.testerPresent;
     if (!testerPresent) return true;
+
+    // Если переинициализация K-line уже идёт, не вклиниваем между ATPC/ATSP свой TesterPresent.
+    if (this.sessionRecoveryPromise) return this.sessionRecoveryPromise;
 
     const protocol = this.currentProtocol();
     try {
@@ -1201,7 +1246,19 @@ export class VehicleSession {
     return this.recoverSession();
   }
 
-  private async recoverSession(): Promise<boolean> {
+  private recoverSession(): Promise<boolean> {
+    if (this.sessionRecoveryPromise) return this.sessionRecoveryPromise;
+    const task = this.recoverSessionInternal();
+    this.sessionRecoveryPromise = task;
+    void task
+      .finally(() => {
+        if (this.sessionRecoveryPromise === task) this.sessionRecoveryPromise = null;
+      })
+      .catch(() => undefined);
+    return task;
+  }
+
+  private async recoverSessionInternal(): Promise<boolean> {
     const elm = this.elm;
     const profile = this.profile;
     if (!elm?.isOpen || !profile) return false;
@@ -1227,6 +1284,7 @@ export class VehicleSession {
         if (result.ok && !isNegativeResponse(result)) sessionAccepted = true;
       }
       if (!sessionAccepted) return false;
+      this.sessionRecoverWarned = false;
       this.log("info", "Сессия ЭБУ восстановлена после паузы");
       return true;
     } catch {
@@ -1234,7 +1292,170 @@ export class VehicleSession {
     }
   }
 
+  private assertAdaptationResetIdle(): void {
+    if (this.adaptationResetPromise || this.state.adaptationReset.inProgress) {
+      throw new Error("Идёт сброс адаптаций — дождитесь завершения");
+    }
+  }
+
+  /**
+   * Сброс обученных адаптаций ЭБУ строго по командам из профиля.
+   * Требует confirm === true, заглушённого двигателя и подтверждающего ответа ЭБУ.
+   */
+  async resetAdaptations(options?: {
+    confirm?: boolean;
+  }): Promise<AdaptationResetState> {
+    if (options?.confirm !== true) {
+      throw new Error("Сброс адаптаций требует явного подтверждения пользователя");
+    }
+    const elm = this.requireElm();
+    if (!this.state.connected || this.state.connecting) {
+      throw new Error("Сначала подключитесь к автомобилю");
+    }
+    if (this.adaptationResetPromise || this.state.adaptationReset.inProgress) {
+      throw new Error("Сброс адаптаций уже выполняется");
+    }
+    if (this.state.scanning) {
+      throw new Error("Дождитесь завершения поиска ЭБУ");
+    }
+    if (this.state.fan.speed || this.activeFanAction || this.stoppingFanPromise) {
+      throw new Error("Перед сбросом адаптаций остановите тест вентилятора");
+    }
+
+    const profile = this.profile;
+    if (!profile) throw new Error("Профиль не выбран");
+    const config = profile.adaptationReset;
+    const commands = (config?.commands ?? []).map((item) => item.trim()).filter(Boolean);
+    if (!config || !commands.length) {
+      throw new Error(`Для профиля «${profile.name}» команда сброса адаптаций не настроена`);
+    }
+    for (const command of commands) {
+      const hex = normalizeHex(command);
+      if (hex.length < 2 || hex.length % 2 !== 0 || hex.length > 60) {
+        throw new Error(`Некорректная команда сброса адаптаций в профиле: «${command}»`);
+      }
+    }
+
+    const task = this.resetAdaptationsInternal(elm, profile, config, commands);
+    this.adaptationResetPromise = task;
+    try {
+      return await task;
+    } finally {
+      if (this.adaptationResetPromise === task) this.adaptationResetPromise = null;
+    }
+  }
+
+  private async resetAdaptationsInternal(
+    elm: Elm327Client,
+    profile: EcuProfile,
+    config: AdaptationResetConfig,
+    commands: string[],
+  ): Promise<AdaptationResetState> {
+    this.state.adaptationReset = {
+      inProgress: true,
+      lastAt: this.state.adaptationReset.lastAt,
+      lastOk: null,
+      lastMessage: null,
+    };
+    this.emitState();
+
+    this.suspendPolling = true;
+    try {
+      const rpmNow = this.isPidSupported("0C")
+        ? await this.readPidNow(elm, "0C")
+        : undefined;
+      if (rpmNow !== undefined) this.state.live.rpm = round(rpmNow, 2);
+      const rpm = rpmNow ?? this.state.live.rpm;
+      if (rpm !== undefined && rpm > 300) {
+        throw new Error(
+          `Двигатель работает (${Math.round(rpm)} об/мин). Сброс адаптаций выполняется только при включённом зажигании и заглушённом двигателе.`,
+        );
+      }
+      if (rpm === undefined) {
+        this.log(
+          "warn",
+          "Обороты двигателя ЭБУ не сообщает — сброс адаптаций выполняется на основании вашего подтверждения, что двигатель заглушён",
+        );
+      }
+
+      if (!(await this.ensureSession(elm))) {
+        throw new Error(
+          "ЭБУ не отвечает: не удалось восстановить диагностическую сессию перед сбросом адаптаций",
+        );
+      }
+
+      const delayMs = clamp(Math.round(config.delayMs ?? 600), 0, 5000);
+      const replies: string[] = [];
+      for (let i = 0; i < commands.length; i++) {
+        const command = commands[i]!;
+        const clean = normalizeHex(command).toUpperCase();
+        const service = parseInt(clean.slice(0, 2), 16);
+        const expectedService = (service + 0x40) & 0xff;
+
+        this.log("warn", `Сброс адаптаций (${i + 1}/${commands.length}): ${command}`);
+        const result = await elm.command(command, { timeoutMs: 8000 });
+        const bytes = serviceResponseBytes(result, service);
+
+        if (bytes[0] === 0x7f && bytes[1] === service) {
+          throw new Error(
+            `ЭБУ отклонил команду «${command}»: ${nrcText(bytes[2])}. Адаптации не подтверждены как сброшенные.`,
+          );
+        }
+        if (!result.ok) {
+          throw new Error(
+            `Нет подтверждения от ЭБУ на «${command}»: ${result.error ?? "нет ответа"}. Проверьте связь — сброс не считается выполненным.`,
+          );
+        }
+        if (isNegativeResponse(result) || bytes[0] !== expectedService) {
+          throw new Error(
+            `Неожиданный ответ ЭБУ на «${command}»: ${result.hex || result.raw || "пусто"} (ожидался ${hexByte(expectedService)}). Сброс не подтверждён.`,
+          );
+        }
+
+        const replyHex = spacedHex(result.hex).toUpperCase();
+        replies.push(replyHex);
+        this.log("ok", `ЭБУ подтвердил «${command}»: ${replyHex}`);
+        if (i < commands.length - 1 && delayMs > 0) await sleep(delayMs);
+      }
+
+      // ЭБУ мог перезапустить диагностическую сессию после записи адаптаций.
+      if (!(await this.ensureSession(elm))) {
+        this.log("warn", "После сброса адаптаций сессия не ответила сразу — проверьте связь кнопкой «Обновить».");
+      }
+
+      const message = `Адаптации ЭБУ сброшены (${commands.join(", ")} → ${replies.join(", ")})`;
+      this.state.adaptationReset = {
+        inProgress: false,
+        lastAt: Date.now(),
+        lastOk: true,
+        lastMessage: message,
+      };
+      this.log("ok", message);
+      this.log(
+        "warn",
+        "Далее нужна переадаптация: допускается неровный холостой ход до обучения ЭБУ (прогрев двигателя и спокойная поездка).",
+      );
+      return { ...this.state.adaptationReset };
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      this.state.adaptationReset = {
+        inProgress: false,
+        lastAt: Date.now(),
+        lastOk: false,
+        lastMessage: message,
+      };
+      this.log("error", `Сброс адаптаций не выполнен: ${message}`);
+      // Если команда сброса сбросила сессию K-line, возвращаем связь для дальнейшей диагностики.
+      await this.ensureSession(elm).catch(() => false);
+      throw error;
+    } finally {
+      this.suspendPolling = false;
+      this.emitState();
+    }
+  }
+
   async raw(command: string): Promise<ElmResult> {
+    this.assertAdaptationResetIdle();
     const elm = this.requireElm();
     const clean = command.trim();
     if (!clean) throw new Error("Пустая команда");
@@ -1245,6 +1466,7 @@ export class VehicleSession {
   }
 
   async scanAddresses(): Promise<{ address: string; name: string; answered: boolean }[]> {
+    this.assertAdaptationResetIdle();
     const elm = this.requireElm();
     const profile = this.profile;
     if (!profile) throw new Error("Профиль не выбран");
@@ -1329,6 +1551,7 @@ export class VehicleSession {
   }
 
   async refreshIdentity(): Promise<void> {
+    this.assertAdaptationResetIdle();
     const elm = this.requireElm();
     const vin = await this.readVin(elm);
     if (vin) {
@@ -1341,9 +1564,21 @@ export class VehicleSession {
 
 function negativeResponseCode(result: ElmResult, service: string): number | undefined {
   const requestService = parseInt(service, 16);
-  const bytes = payloadBytes(result);
+  const bytes = serviceResponseBytes(result, requestService);
   if (bytes[0] === 0x7f && bytes[1] === requestService) return bytes[2];
   return undefined;
+}
+
+/** Байты ответа начиная с SID, с учётом возможных KWP/CAN заголовков в строке. */
+function serviceResponseBytes(result: ElmResult, requestService: number): number[] {
+  const bytes = payloadBytes(result);
+  if (!bytes.length) return bytes;
+  const positive = (requestService + 0x40) & 0xff;
+  const isServiceByte = (value: number | undefined) => value === 0x7f || value === positive;
+  if (bytes[0] === 0x80 && isServiceByte(bytes[4])) return bytes.slice(4);
+  if (bytes[0]! >= 0x81 && bytes[0]! <= 0xbf && isServiceByte(bytes[3])) return bytes.slice(3);
+  if (bytes[0]! >= 0x01 && bytes[0]! <= 0x07 && isServiceByte(bytes[1])) return bytes.slice(1);
+  return bytes;
 }
 
 function findResponse(bytes: number[], service: number, pid: number): number {

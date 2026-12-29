@@ -59,6 +59,15 @@ export interface DtcState {
   pending: Dtc[];
   permanent: Dtc[];
   readAt: number | null;
+  /** false, если ЭБУ отклонил все поддерживаемые способы чтения DTC (03/07/0A и KWP 18). */
+  supported?: boolean;
+}
+
+export interface AdaptationResetState {
+  inProgress: boolean;
+  lastAt: number | null;
+  lastOk: boolean | null;
+  lastMessage: string | null;
 }
 
 export interface MonitorTest {
@@ -106,6 +115,7 @@ export interface VehicleState {
   freezeFrame: FreezeFrameState;
   recording: RecordingState;
   fan: FanState;
+  adaptationReset: AdaptationResetState;
   scanning: boolean;
   error: string | null;
   lastUpdate: number;
@@ -159,6 +169,17 @@ export type FanAction =
       reason?: string;
     };
 
+export interface AdaptationResetConfig {
+  /** Команды KWP2000/UDS в порядке отправки (для Renault Sirius 32: ["11 FF"]). */
+  commands: string[];
+  /** Что будет сброшено — показывается в интерфейсе и в диалоге подтверждения. */
+  description?: string;
+  /** Предупреждение о последствиях и необходимости переадаптации. */
+  warning?: string;
+  /** Пауза между командами, мс (по умолчанию 600). */
+  delayMs?: number;
+}
+
 export interface EcuProfile {
   id: string;
   name: string;
@@ -174,6 +195,8 @@ export interface EcuProfile {
   testerPresent?: string;
   /** Команды чтения VIN в порядке приоритета (по умолчанию 09 02, 1A 90, 1A 91). */
   vinCommands?: string[];
+  /** Команды сброса адаптаций. Без этого блока функция в профиле недоступна. */
+  adaptationReset?: AdaptationResetConfig;
   fan: {
     low: FanAction;
     high: FanAction;

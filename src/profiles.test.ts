@@ -51,4 +51,6 @@ test("Sirius 32 Logan profile probes 0x7A with 10 A0 and reads VIN via 21 81", (
   expect(profile?.vinCommands?.[0]).toBe("21 81");
   expect(profile?.fan.low).toMatchObject({ type: "kwp-output", id: "9F" });
   expect(profile?.fan.high).toMatchObject({ type: "kwp-output", id: "A0" });
+  expect(profile?.adaptationReset?.commands).toEqual(["11 FF"]);
+  expect(profile?.adaptationReset?.description).toContain("адаптац");
 });

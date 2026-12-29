@@ -38,11 +38,12 @@
     vin: null,
     ecu: null,
     live: {},
-    dtcs: { stored: [], pending: [], permanent: [], readAt: null },
+    dtcs: { stored: [], pending: [], permanent: [], readAt: null, supported: true },
     monitor: { mil: null, dtcCount: null, compressionIgnition: null, readiness: [], readAt: null },
     freezeFrame: { dtc: null, values: {}, raw: null, readAt: null },
     recording: { active: false, startedAt: null, samples: 0, lastSampleAt: null },
     fan: { speed: 0, until: null, total: 0, secondsLeft: 0, command: null, error: null },
+    adaptationReset: { inProgress: false, lastAt: null, lastOk: null, lastMessage: null },
     scanning: false,
     error: null,
     lastUpdate: 0,
@@ -57,6 +58,7 @@
   let ws = null;
   let wsTimer = null;
   let pendingSpeed = 1;
+  let adaptationResetBusy = false;
   let lastError = "";
   let busy = false;
   let hardwareTestBusy = false;
@@ -647,11 +649,19 @@
     const dtcs = state.dtcs || { stored: [], pending: [], permanent: [] };
     const all = [...dtcs.stored, ...dtcs.pending, ...dtcs.permanent];
     const count = $("dtc-count");
-    count.textContent = String(all.length);
-    count.classList.toggle("zero", all.length === 0);
+    const unsupported = dtcs.supported === false;
+    count.textContent = unsupported ? "—" : String(all.length);
+    count.classList.toggle("zero", unsupported || all.length === 0);
 
     const list = $("dtc-list");
     list.innerHTML = "";
+    if (!all.length && unsupported) {
+      list.className = "dtc-list empty";
+      list.textContent = dtcs.readAt
+        ? "ЭБУ не поддерживает стандартное чтение DTC (03/18 отклонены) — наличие ошибок по этому ответу определить нельзя"
+        : "ЭБУ не поддерживает стандартное чтение DTC";
+      return;
+    }
     if (!all.length) {
       list.className = "dtc-list empty";
       list.textContent = dtcs.readAt ? "Коды неисправностей не найдены" : "Коды ещё не считаны";
@@ -689,6 +699,56 @@
         list.appendChild(item);
       }
     }
+  }
+
+  function adaptationResetConfig() {
+    const cfg = currentProfile()?.adaptationReset;
+    if (!cfg || !Array.isArray(cfg.commands) || !cfg.commands.length) return null;
+    return cfg;
+  }
+
+  function renderAdaptationReset() {
+    const cfg = adaptationResetConfig();
+    const info = state.adaptationReset || {};
+    const running = adaptationResetBusy || Boolean(info.inProgress);
+    const badge = $("adapt-badge");
+    const hint = $("adapt-hint");
+    const cmdEl = $("adapt-cmd");
+    const statusEl = $("adapt-status");
+    const button = $("btn-adapt-reset");
+    if (!badge || !button) return;
+
+    if (running) {
+      badge.textContent = "выполняется";
+      badge.classList.remove("zero");
+    } else if (info.lastAt && info.lastOk === true) {
+      badge.textContent = "сброшены";
+      badge.classList.remove("zero");
+    } else if (info.lastAt && info.lastOk === false) {
+      badge.textContent = "ошибка";
+      badge.classList.remove("zero");
+    } else {
+      badge.textContent = "—";
+      badge.classList.add("zero");
+    }
+
+    hint.textContent = cfg
+      ? cfg.description || "Сброс обученных значений двигателя по команде профиля."
+      : "Для выбранного профиля команда сброса адаптаций не настроена.";
+    cmdEl.hidden = !cfg;
+    cmdEl.textContent = cfg ? `Команды: ${cfg.commands.join("  →  ")}` : "";
+
+    button.disabled =
+      !state.connected ||
+      !cfg ||
+      running ||
+      Boolean(state.fan?.speed) ||
+      Boolean(state.scanning);
+    button.textContent = running ? "Сброс адаптаций выполняется…" : "Сбросить адаптации";
+
+    statusEl.hidden = !info.lastMessage;
+    statusEl.className = "adapt-status" + (info.lastOk === true ? " ok" : info.lastOk === false ? " bad" : "");
+    statusEl.textContent = info.lastMessage || "";
   }
 
   function renderDiagnostics() {
@@ -963,6 +1023,7 @@
     collectChartSample();
     renderDtc();
     renderDiagnostics();
+    renderAdaptationReset();
     renderRecording();
     if (currentProfile() !== renderedProfile) {
       updateProfileHint();
@@ -1148,7 +1209,11 @@
         (data.dtcs?.stored?.length || 0) +
         (data.dtcs?.pending?.length || 0) +
         (data.dtcs?.permanent?.length || 0);
-      toast(total ? `Найдено кодов: ${total}` : "Коды неисправностей не найдены", total ? "warn" : "ok");
+      if (data.state?.dtcs?.supported === false) {
+        toast("ЭБУ не поддерживает стандартное чтение DTC (сервисы 03/18 отклонены)", "warn", 8000);
+      } else {
+        toast(total ? `Найдено кодов: ${total}` : "Коды неисправностей не найдены", total ? "warn" : "ok");
+      }
     } catch (error) {
       toast(error.message, "error");
     }
@@ -1166,6 +1231,73 @@
       toast("Коды неисправностей стёрты", "ok");
     } catch (error) {
       toast(error.message, "error");
+    }
+  }
+
+  function openAdaptModal() {
+    const cfg = adaptationResetConfig();
+    if (!state.connected) {
+      toast("Сначала подключитесь к автомобилю", "warn");
+      return;
+    }
+    if (!cfg) {
+      toast("Для выбранного профиля сброс адаптаций не настроен", "warn");
+      return;
+    }
+    if (adaptationResetBusy || state.adaptationReset?.inProgress) {
+      toast("Сброс адаптаций уже выполняется", "warn");
+      return;
+    }
+    if (state.fan?.speed) {
+      toast("Сначала остановите тест вентилятора", "warn");
+      return;
+    }
+    if (state.scanning) {
+      toast("Дождитесь завершения поиска ЭБУ", "warn");
+      return;
+    }
+
+    $("adapt-modal-text").textContent =
+      cfg.description || "Будет выполнен сброс обученных адаптаций двигателя.";
+    $("adapt-modal-cmd").textContent = `Команды профиля: ${cfg.commands.join("  →  ")}`;
+    $("adapt-modal-warn").textContent =
+      cfg.warning ||
+      "Адаптации будут стёрты безвозвратно. После сброса возможен нестабильный холостой ход, пока ЭБУ не обучится заново. Потребуется переадаптация на прогретом двигателе.";
+    for (const checkbox of document.querySelectorAll("[data-adapt-check]")) checkbox.checked = false;
+    $("adapt-modal-confirm").disabled = true;
+    $("adapt-modal").hidden = false;
+    setTimeout(() => $("adapt-modal-confirm").focus(), 60);
+  }
+
+  function closeAdaptModal() {
+    $("adapt-modal").hidden = true;
+  }
+
+  function updateAdaptModalChecks() {
+    const checks = [...document.querySelectorAll("[data-adapt-check]")];
+    $("adapt-modal-confirm").disabled = !checks.every((checkbox) => checkbox.checked);
+  }
+
+  async function confirmAdaptationReset() {
+    const checks = [...document.querySelectorAll("[data-adapt-check]")];
+    if (!checks.length || !checks.every((checkbox) => checkbox.checked)) return;
+    closeAdaptModal();
+    adaptationResetBusy = true;
+    renderAdaptationReset();
+    try {
+      const data = await api("/api/adaptations/reset", { confirm: true });
+      state = data.state;
+      renderState();
+      toast(
+        "Адаптации ЭБУ сброшены. Выполните переадаптацию (прогрев и спокойную поездку)",
+        "ok",
+        10000,
+      );
+    } catch (error) {
+      toast(error.message, "error", 12000);
+    } finally {
+      adaptationResetBusy = false;
+      renderAdaptationReset();
     }
   }
 
@@ -1376,12 +1508,23 @@
       updateProfileHint();
       renderFanIds();
       renderFan();
+      renderAdaptationReset();
       saveSelection();
     });
     $("fan-duration").addEventListener("change", saveSelection);
 
     $("btn-dtc-read").addEventListener("click", readDtcs);
     $("btn-dtc-clear").addEventListener("click", clearDtcs);
+    $("btn-adapt-reset").addEventListener("click", openAdaptModal);
+    $("adapt-modal-close").addEventListener("click", closeAdaptModal);
+    $("adapt-modal-cancel").addEventListener("click", closeAdaptModal);
+    $("adapt-modal-confirm").addEventListener("click", confirmAdaptationReset);
+    for (const checkbox of document.querySelectorAll("[data-adapt-check]")) {
+      checkbox.addEventListener("change", updateAdaptModalChecks);
+    }
+    $("adapt-modal").addEventListener("click", (event) => {
+      if (event.target === $("adapt-modal")) closeAdaptModal();
+    });
     $("btn-record-toggle").addEventListener("click", toggleRecording);
     $("btn-chart-clear").addEventListener("click", () => {
       chartSamples = [];
@@ -1420,7 +1563,9 @@
     });
 
     document.addEventListener("keydown", (event) => {
-      if (event.key === "Escape" && !$("modal").hidden) closeModal();
+      if (event.key !== "Escape") return;
+      if (!$("modal").hidden) closeModal();
+      if (!$("adapt-modal").hidden) closeAdaptModal();
     });
 
     window.addEventListener("resize", drawChart);

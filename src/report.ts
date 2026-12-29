@@ -112,6 +112,7 @@ export function buildDiagnosticReport(state: VehicleState, logs: LogEntry[]): st
 
 <h2>Коды неисправностей</h2>
 <div class="muted">Считаны: ${dateTime(state.dtcs.readAt)}</div>
+${state.dtcs.supported === false ? `<p class="bad">ЭБУ отклонил сервисы чтения DTC (03/07/0A и KWP 18) — пустые списки ниже не означают отсутствие неисправностей.</p>` : ""}
 <h3>Сохранённые</h3><table><tr><th>Код</th><th>Расшифровка</th><th>RAW</th></tr>${dtcRows(state.dtcs.stored)}</table>
 <h3>Ожидающие</h3><table><tr><th>Код</th><th>Расшифровка</th><th>RAW</th></tr>${dtcRows(state.dtcs.pending)}</table>
 <h3>Постоянные</h3><table><tr><th>Код</th><th>Расшифровка</th><th>RAW</th></tr>${dtcRows(state.dtcs.permanent)}</table>

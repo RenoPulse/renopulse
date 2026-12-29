@@ -359,6 +359,15 @@ async function handleApi(
         await session.clearDtcs();
         return json({ ok: true, state: session.state });
 
+      case "/api/adaptations/reset": {
+        const body = await readJson<{ confirm?: boolean }>(request);
+        if (body.confirm !== true) {
+          throw new Error("Требуется явное подтверждение сброса адаптаций (confirm: true)");
+        }
+        const result = await session.resetAdaptations({ confirm: true });
+        return json({ ok: true, result, state: session.state });
+      }
+
       case "/api/recording/start":
         session.startRecording();
         return json({ ok: true, state: session.state });
