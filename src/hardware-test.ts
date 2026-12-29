@@ -1,4 +1,11 @@
-import { configureProtocolForProfile, Elm327Client, type ElmResult } from "./obd/elm327";
+import {
+  configureProtocolForProfile,
+  Elm327Client,
+  isNegativeResponse,
+  probeTimeoutMs,
+  profileProbeCandidates,
+  type ElmResult,
+} from "./obd/elm327";
 import { listSerialPorts, SerialTransport, type Transport } from "./serial/transport";
 import { SimulatedTransport } from "./sim/simulator";
 import type { EcuProfile, PortInfo } from "./types";
@@ -361,11 +368,16 @@ export async function probeVehicleBus(
     ...(profile.protocolCandidates ?? []),
     "0",
   ].filter((value, index, array) => array.indexOf(value) === index);
-  const probe = profile.probe ?? "01 00";
   const failures: string[] = [];
 
   for (const protocol of candidates) {
     try {
+      // Сбрасываем зависшую K-line инициализацию перед следующей попыткой.
+      try {
+        await elm.command("ATPC", { timeoutMs: 3000, quiet: true });
+      } catch {
+        // Некоторые клоны не отвечают на ATPC — пробуем дальше.
+      }
       const selected = await elm.command(`ATSP${protocol}`, { timeoutMs: 1400, quiet: true });
       if (!selected.ok) {
         failures.push(`${protocol}: ${selected.error ?? "протокол не принят адаптером"}`);
@@ -373,19 +385,24 @@ export async function probeVehicleBus(
       }
       await applyFormatting(elm);
       await configureProtocolForProfile(elm, profile, protocol);
-      const result = await elm.command(probe, { timeoutMs: 2400, quiet: true });
-      if (result.ok) {
-        return {
-          protocol,
-          step: {
-            key: "bus",
-            title: "Связь с ЭБУ",
-            status: "ok",
-            detail: `ЭБУ ответил на ${probe} по протоколу ${protocol}.`,
-          },
-        };
+      const timeoutMs = probeTimeoutMs(protocol);
+      let lastFailure = "нет ответа";
+      for (const probe of profileProbeCandidates(profile, protocol)) {
+        const result = await elm.command(probe, { timeoutMs, quiet: true });
+        if (result.ok && !isNegativeResponse(result)) {
+          return {
+            protocol,
+            step: {
+              key: "bus",
+              title: "Связь с ЭБУ",
+              status: "ok",
+              detail: `ЭБУ ответил на ${probe} по протоколу ${protocol}.`,
+            },
+          };
+        }
+        lastFailure = result.ok ? `ЭБУ отклонил ${probe}` : result.error ?? "нет ответа";
       }
-      failures.push(`${protocol}: ${result.error ?? "нет ответа"}`);
+      failures.push(`${protocol}: ${lastFailure}`);
     } catch (error) {
       failures.push(`${protocol}: ${shortError(error instanceof Error ? error.message : String(error))}`);
     }
@@ -510,6 +527,9 @@ export async function detectProfiles(
             detail: bus.step.detail,
             protocol: bus.protocol,
           });
+          // Проверенный профиль уже дал ответ — не гоняем остальные
+          // протоколы и адреса, иначе поиск занимает больше минуты.
+          if (profile.verified) break;
         } else {
           candidates.push({
             profileId: profile.id,

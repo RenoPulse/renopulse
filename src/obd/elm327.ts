@@ -37,6 +37,44 @@ type TraceLogger = (message: string) => void;
 
 const RESYNC_WAIT_MS = 300;
 
+/** K-line 5-baud init can take 3-4 s before the ECU answers the first request. */
+const KLINE_PROBE_TIMEOUT_MS = 6500;
+const STD_PROBE_TIMEOUT_MS = 3500;
+
+export function probeTimeoutMs(protocol: string): number {
+  return protocol === "3" || protocol === "4" || protocol === "5"
+    ? KLINE_PROBE_TIMEOUT_MS
+    : STD_PROBE_TIMEOUT_MS;
+}
+
+/**
+ * First request used to verify a profile. K-line ECUs differ: Sirius 32 answers
+ * 10 A0 but rejects 3E 00, while many OBD ECUs only answer 01 00.
+ */
+export function profileProbeCandidates(profile: EcuProfile, protocol: string): string[] {
+  const kline = protocol === "3" || protocol === "4" || protocol === "5";
+  const candidates = [profile.probe ?? (kline ? "3E 00" : "01 00")];
+  if (kline) candidates.push("10 A0", "21 80", "3E 00", "01 00");
+  else candidates.push("3E 00", "01 00");
+  return candidates.filter(
+    (value, index, array) => Boolean(value) && array.indexOf(value) === index,
+  );
+}
+
+/** A valid KWP/OBD response can still be a negative response (7F ...). */
+export function isNegativeResponse(result: ElmResult): boolean {
+  const hex = result.hex.toUpperCase();
+  if (hex.startsWith("7F")) return true;
+  if (hex.length < 6) return false;
+
+  const first = parseInt(hex.slice(0, 2), 16);
+  // K-line message: format byte + target + source before the service.
+  if (first >= 0x80) return hex.slice(6).startsWith("7F");
+  // CAN single frame: PCI length before the service.
+  if (first >= 0x01 && first <= 0x07) return hex.slice(2).startsWith("7F");
+  return false;
+}
+
 const ERROR_TOKENS = [
   "UNABLE TO CONNECT",
   "CAN ERROR",
@@ -156,14 +194,15 @@ export class Elm327Client {
       "0",
     ].filter((value, index, array) => array.indexOf(value) === index);
 
-    const probe = profile.probe ?? "3E 00";
-    let lastError: string | undefined;
+    const failures: string[] = [];
 
     for (const protocol of candidates) {
       try {
+        // ATPC сбрасывает зависшую инициализацию K-line от предыдущей попытки.
+        await this.resetProtocol();
         const selected = await this.command(`ATSP${protocol}`, { timeoutMs: 2000 });
         if (!selected.ok) {
-          lastError = selected.error ?? "протокол не принят адаптером";
+          failures.push(`${protocol}: ${selected.error ?? "протокол не принят адаптером"}`);
           continue;
         }
         // vLinker FS и часть клонов сбрасывают настройки формата при смене протокола.
@@ -171,25 +210,50 @@ export class Elm327Client {
 
         await configureProtocolForProfile(this, profile, protocol);
 
-        const result = await this.command(probe, { timeoutMs: 2800 });
-        if (result.ok) {
-          if (protocol !== profile.protocol) {
-            this.log(
-              "warn",
-              `Профиль рассчитывал на протокол ${profile.protocol}, но ЭБУ ответил на ${protocol}. Использую ${protocol}.`,
+        const timeoutMs = probeTimeoutMs(protocol);
+        for (const probe of profileProbeCandidates(profile, protocol)) {
+          try {
+            const result = await this.command(probe, { timeoutMs });
+            if (!result.ok) {
+              failures.push(`${protocol}/${probe}: ${result.error ?? "нет ответа"}`);
+              continue;
+            }
+            if (isNegativeResponse(result)) {
+              failures.push(`${protocol}/${probe}: ЭБУ отклонил запрос`);
+              continue;
+            }
+            if (protocol !== profile.protocol) {
+              this.log(
+                "warn",
+                `Профиль рассчитывал на протокол ${profile.protocol}, но ЭБУ ответил на ${protocol}. Использую ${protocol}.`,
+              );
+            }
+            return protocol;
+          } catch (error) {
+            failures.push(
+              `${protocol}/${probe}: ${error instanceof Error ? error.message : String(error)}`,
             );
           }
-          return protocol;
         }
-        lastError = result.error ?? "нет ответа";
       } catch (error) {
-        lastError = error instanceof Error ? error.message : String(error);
+        failures.push(
+          `${protocol}: ${error instanceof Error ? error.message : String(error)}`,
+        );
       }
+      await this.resetProtocol();
     }
 
     throw new Error(
-      `ЭБУ не отвечает (${lastError ?? "нет ответа"}). Проверьте зажигание, подключение K-line/CAN и профиль.`,
+      `ЭБУ не отвечает (${failures.slice(-4).join("; ") || "нет ответа"}). Проверьте зажигание, подключение K-line/CAN и профиль.`,
     );
+  }
+
+  private async resetProtocol(): Promise<void> {
+    try {
+      await this.command("ATPC", { timeoutMs: 4000, quiet: true });
+    } catch {
+      // Сброс не критичен: следующая ATSP всё равно перенастроит адаптер.
+    }
   }
 
   private async applyFormatting(): Promise<void> {
@@ -364,6 +428,7 @@ function traceText(text: string, limit = 1200): string {
 
 function parseElmResponse(command: string, text: string): ElmResult {
   const raw = text.trim();
+  const busInitError = /BUS INIT:.*ERROR/i.test(raw);
   const rawLines = raw
     .split(/\r\n|\r|\n/)
     .map((line) => line.trim())
@@ -383,6 +448,8 @@ function parseElmResponse(command: string, text: string): ElmResult {
 
   if (lines.some((line) => line === "?")) {
     error = "Адаптер не понимает команду";
+  } else if (busInitError && lines.length === 0) {
+    error = "BUS INIT: ERROR";
   } else {
     for (const token of ERROR_TOKENS) {
       if (upperRaw.includes(token)) {
@@ -411,24 +478,28 @@ function normalizeCommand(value: string): string {
 }
 
 function joinHexLines(lines: string[]): string {
-  const hasFrames = lines.some((line) => /^\d+:/.test(line));
   const parts: string[] = [];
 
   for (const original of lines) {
-    let line = original.trim();
-    if (line.toUpperCase() === "OK") continue;
-    line = line.replace(/^\d+:\s*/, "");
+    // Убираем номер строки ELM ("0: 49 02 ..."), но не сам hex-ответ.
+    const line = original.trim().replace(/^\d+:\s*/, "");
     if (!line) continue;
 
     // Номер кадра вида "014" перед многофреймовым ответом.
     if (/^\d{3}$/.test(line)) continue;
 
+    // Пускаем только строки, целиком состоящие из hex-байтов. Иначе
+    // служебные ответы вроде "NO DATA" превращаются в псевдо-hex "DA".
+    const frame = line.match(/^([0-9A-F]{2}(?:\s*[0-9A-F]{2})*)$/i);
+    if (!frame?.[1]) continue;
+
+    let payload = frame[1];
     // Заголовок CAN, если адаптер всё же показал его: "7E8 06 41 05 7B".
-    if (/^[0-9A-F]{3}\s+[0-9A-F]{2}\s+/i.test(line)) {
-      line = line.replace(/^[0-9A-F]{3}\s+/i, "");
+    if (/^[0-9A-F]{3}\s+[0-9A-F]{2}\s+/i.test(payload)) {
+      payload = payload.replace(/^[0-9A-F]{3}\s+/i, "");
     }
 
-    const hex = normalizeHex(line);
+    const hex = normalizeHex(payload);
     if (hex) parts.push(hex);
   }
 

@@ -7,8 +7,10 @@ import logan2 from "../profiles/logan-2-uds.json";
 import fordTourneoConnect from "../profiles/ford-tourneo-connect-2007.json";
 
 const EMBEDDED: EcuProfile[] = [
-  logan1 as EcuProfile,
+  // Проверенный Sirius 32 идёт первым: у Logan I с 0x7A автопоиск
+  // не должен тратить время на профили с другим адресом/протоколом.
   sirius as EcuProfile,
+  logan1 as EcuProfile,
   logan2 as EcuProfile,
   fordTourneoConnect as EcuProfile,
 ];

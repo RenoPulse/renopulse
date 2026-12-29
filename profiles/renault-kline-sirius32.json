@@ -1,23 +1,26 @@
 {
   "id": "renault-kline-sirius32",
-  "name": "K-line · Sirius 32",
-  "vehicle": "Renault Clio II / Kangoo / Logan I (ранние)",
+  "name": "Logan I · Sirius 32",
+  "vehicle": "Dacia Logan / Renault Logan I (ранние), Clio II, Kangoo",
   "ecu": "Siemens Sirius 32, K-line",
   "description": "Проверенный профиль для ЭБУ Sirius 32. Тест вентилятора: 30 9F (низкая) и 30 A0 (высокая), инициализация K-line 5 baud.",
   "protocol": "4",
   "protocolCandidates": ["4", "5", "0"],
   "header": "817AF1",
   "session": ["10 A0"],
-  "probe": "3E 00",
-  "testerPresent": "3E 00",
+  "probe": "10 A0",
+  "testerPresent": "3E",
+  "vinCommands": ["21 81", "09 02", "1A 90"],
   "fan": {
     "low": { "type": "kwp-output", "id": "9F", "cycles": 10, "refreshMs": 4000 },
     "high": { "type": "kwp-output", "id": "A0", "cycles": 10, "refreshMs": 4000 }
   },
   "verified": true,
   "notes": [
-    "Команды теста вентилятора подтверждены на Clio II: 30 9F 00 <циклы> — низкая скорость, 30 A0 00 <циклы> — высокая.",
+    "Проверено на Dacia Logan (VIN X7LLSRAHH7H112408): ЭБУ отвечает по адресу 0x7A после K-line 5-baud init.",
+    "ЭБУ не поддерживает 3E 00, но отвечает на TesterPresent без подфункции: 3E → 7E. Сессия 10 A0 живёт около 5–6 с, поэтому приложение шлёт 3E каждые 2,5 с.",
+    "Тест вентилятора: 30 9F 00 01 — низкая скорость, 30 A0 00 01 — высокая. ЭБУ отвечает 70 9F 01 / 70 A0 01.",
     "Один цикл длится примерно 0,5 с; приложение повторяет команду, пока тест активен.",
-    "Адрес ЭБУ 0x7A. На части автомобилей используется 0x10 — поможет кнопка «Поиск ЭБУ»."
+    "Адрес ЭБУ 0x7A. Если ответа нет, проверьте зажигание и кнопку «Поиск ЭБУ»."
   ]
 }

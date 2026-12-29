@@ -79,7 +79,7 @@ bun run build        # → dist/RenoPulse.exe
 | Профиль | Автомобиль / ЭБУ | Протокол | Команды вентилятора | Статус |
 | --- | --- | --- | --- | --- |
 | `logan-1-ems3132` | Logan I, Siemens EMS3132 | KWP fast, адрес `0x10` | `30 9F 00 0A` / `30 A0 00 0A` | ID требуют проверки |
-| `renault-kline-sirius32` | Clio II / Logan, Sirius 32 | KWP 5-baud, адрес `0x7A` | `30 9F …` / `30 A0 …` | проверено на Clio II |
+| `renault-kline-sirius32` | Clio II / Logan I, Sirius 32 | KWP 5-baud, адрес `0x7A`, проба `10 A0`, VIN `21 81` | `30 9F …` / `30 A0 …` | проверено на Logan (VIN X7LLSRAHH7H112408) |
 | `logan-2-uds` | Logan II, UDS | CAN / UDS | `31 01 0203` / `31 01 0204` | шаблон |
 | `ford-tourneo-connect-2007` | Ford Tourneo/Transit Connect I, 1.8 EYPA (Zetec/Duratec-DOHC) | CAN 11/500, затем K-line/ISO/J1850/auto | недоступны (`none`) | только диагностика OBD |
 

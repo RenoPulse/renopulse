@@ -1,8 +1,12 @@
 import { decodeDtc, parseDtcList } from "../obd/dtc";
 import { decodeMonitorStatus, decodeSupportedPids } from "../obd/diagnostics";
 import {
+  configureProtocolForProfile,
   Elm327Client,
+  isNegativeResponse,
   payloadBytes,
+  probeTimeoutMs,
+  profileProbeCandidates,
   spacedHex,
   type ElmResult,
 } from "../obd/elm327";
@@ -40,7 +44,12 @@ const NRC: Record<number, string> = {
 
 const BAUD_CANDIDATES = [38400, 115200, 9600];
 const KWP_DTC_READ_COMMANDS = ["18 00 FF 00", "18 02 FF 00", "18 00 FF FF"];
+const KLINE_KEEPALIVE_MS = 2500;
 const MAX_LOGS = 400;
+
+function isKlineProtocol(protocol: string): boolean {
+  return protocol === "3" || protocol === "4" || protocol === "5";
+}
 const MAX_RECORDING_SAMPLES = 20_000;
 const RECORDING_KEYS: (keyof LiveData)[] = [
   "rpm",
@@ -100,6 +109,10 @@ export class VehicleSession {
   private pollInFlight = false;
   private suspendPolling = false;
 
+  private keepaliveTimer: ReturnType<typeof setInterval> | null = null;
+  private keepaliveInFlight = false;
+  private keepaliveFails = 0;
+
   private fanRefreshTimer: ReturnType<typeof setInterval> | null = null;
   private fanTimeout: ReturnType<typeof setTimeout> | null = null;
   private fanTicker: ReturnType<typeof setInterval> | null = null;
@@ -113,6 +126,7 @@ export class VehicleSession {
   private fanIds: { low?: string; high?: string } = {};
 
   private supportedPids: Set<number> | null = null;
+  private dtcReadable = false;
   private recordingRows: string[] = [];
   private recordingActive = false;
 
@@ -231,12 +245,13 @@ export class VehicleSession {
       };
       this.log("ok", `Адаптер: ${info.adapter} · ${info.protocol}`);
 
+      const sessionTimeout = probeTimeoutMs(profile.protocol);
       for (const sessionCommand of profile.session ?? []) {
-        const result = await elm.command(sessionCommand, { timeoutMs: 3000 });
-        if (!result.ok) {
+        const result = await elm.command(sessionCommand, { timeoutMs: sessionTimeout });
+        if (!result.ok || isNegativeResponse(result)) {
           this.log(
             "warn",
-            `Сессия «${sessionCommand}» не принята: ${result.error ?? "нет ответа"}`,
+            `Сессия «${sessionCommand}» не принята: ${result.error ?? "ЭБУ отклонил запрос"}`,
           );
         }
       }
@@ -249,6 +264,7 @@ export class VehicleSession {
       this.state.error = null;
       this.emitState();
       this.log("ok", "Связь с автомобилем установлена");
+      this.startKeepalive();
       this.startPolling();
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
@@ -259,6 +275,7 @@ export class VehicleSession {
       } catch {
         // ignore
       }
+      this.stopKeepalive();
       this.elm = null;
       this.transport = null;
       this.state.connecting = false;
@@ -341,12 +358,17 @@ export class VehicleSession {
     this.supportedPids = null;
     const supported = new Set<number>();
     let responses = 0;
+    let rejected = 0;
 
     for (const basePid of [0x00, 0x20, 0x40]) {
       try {
         const pid = hexByte(basePid);
         const result = await elm.command(`01 ${pid}`, { timeoutMs: 2200, quiet: true });
         if (!result.ok) continue;
+        if (isNegativeResponse(result)) {
+          rejected++;
+          continue;
+        }
         const bytes = payloadBytes(result);
         const index = findResponse(bytes, 0x41, basePid);
         if (index < 0) continue;
@@ -361,6 +383,15 @@ export class VehicleSession {
     if (responses && supported.size) {
       this.supportedPids = supported;
       this.log("info", `ЭБУ сообщил о поддержке ${supported.size} стандартных PID`);
+      return;
+    }
+
+    // K-line ЭБУ (например Sirius 32) может вообще не поддерживать mode 01.
+    // Не заваливаем его бесполезными запросами: отключаем опрос PID.
+    const protocol = this.state.adapter?.protocolCode ?? this.profile?.protocol ?? "";
+    if (isKlineProtocol(protocol) && (rejected > 0 || responses === 0)) {
+      this.supportedPids = new Set();
+      this.log("info", "ЭБУ не поддерживает стандартные OBD PID — опрос параметров отключён.");
     }
   }
 
@@ -387,19 +418,19 @@ export class VehicleSession {
     }
 
     try {
-      const dtcs = await this.readDtcs();
-      const total = dtcs.stored.length + dtcs.pending.length + dtcs.permanent.length;
-      this.log("info", total ? `Считано кодов неисправностей: ${total}` : "Коды неисправностей не найдены");
+      await this.readDtcs();
     } catch (error) {
       this.log("warn", `Чтение DTC: ${error instanceof Error ? error.message : String(error)}`);
     }
   }
 
   private async readVin(elm: Elm327Client): Promise<string | null> {
-    for (const command of ["09 02", "1A 90", "1A 91"]) {
+    await this.ensureSession(elm);
+    const commands = this.profile?.vinCommands ?? ["09 02", "1A 90", "1A 91"];
+    for (const command of commands) {
       try {
         const result = await elm.command(command, { timeoutMs: 6500 });
-        if (!result.ok) continue;
+        if (!result.ok || isNegativeResponse(result)) continue;
         const bytes = payloadBytes(result);
         const text = bytes
           .map((b) => (b >= 0x20 && b < 0x7f ? String.fromCharCode(b) : " "))
@@ -414,6 +445,7 @@ export class VehicleSession {
   }
 
   async disconnect(): Promise<void> {
+    this.stopKeepalive();
     this.stopPolling();
     if (this.recordingActive) this.stopRecording("отключение");
     if (this.state.fan.speed) await this.stopFan("отключение");
@@ -447,6 +479,10 @@ export class VehicleSession {
     pending: Dtc[];
     permanent: Dtc[];
   }> {
+    const elm = this.requireElm();
+    if (!(await this.ensureSession(elm))) {
+      this.log("warn", "Не удалось восстановить диагностическую сессию для чтения DTC.");
+    }
     const stored = await this.readDtcService("03", "stored");
     const pending = await this.readDtcService("07", "pending");
     const permanent = await this.readDtcService("0A", "permanent");
@@ -557,6 +593,9 @@ export class VehicleSession {
 
   async clearDtcs(): Promise<void> {
     const elm = this.requireElm();
+    if (!(await this.ensureSession(elm))) {
+      throw new Error("ЭБУ не отвечает: не удалось восстановить диагностическую сессию.");
+    }
     this.log("warn", "Стирание кодов неисправностей…");
 
     let result = await elm.command("04", { timeoutMs: 5000 });
@@ -739,6 +778,11 @@ export class VehicleSession {
     this.suspendPolling = true;
     let result: ElmResult;
     try {
+      if (!(await this.ensureSession(elm))) {
+        throw new Error(
+          "ЭБУ не отвечает: не удалось восстановить диагностическую сессию. Проверьте зажигание и K-line.",
+        );
+      }
       const rpmNow = await this.readPidNow(elm, "0C");
       checkStopped();
       if (rpmNow !== undefined) this.state.live.rpm = round(rpmNow, 2);
@@ -1065,6 +1109,131 @@ export class VehicleSession {
     this.pollTimer = null;
   }
 
+  private currentProtocol(): string {
+    return this.state.adapter?.protocolCode ?? this.profile?.protocol ?? "";
+  }
+
+  private startKeepalive(): void {
+    this.stopKeepalive();
+    const profile = this.profile;
+    if (!profile?.testerPresent || !isKlineProtocol(this.currentProtocol())) return;
+
+    this.keepaliveFails = 0;
+    this.keepaliveTimer = setInterval(() => {
+      void this.keepaliveTick();
+    }, KLINE_KEEPALIVE_MS);
+  }
+
+  private stopKeepalive(): void {
+    if (this.keepaliveTimer) clearInterval(this.keepaliveTimer);
+    this.keepaliveTimer = null;
+    this.keepaliveFails = 0;
+  }
+
+  private async keepaliveTick(): Promise<void> {
+    const elm = this.elm;
+    const profile = this.profile;
+    const testerPresent = profile?.testerPresent;
+    if (
+      !this.state.connected ||
+      !elm?.isOpen ||
+      !testerPresent ||
+      this.keepaliveInFlight ||
+      this.suspendPolling ||
+      this.state.scanning
+    ) {
+      return;
+    }
+
+    const protocol = this.currentProtocol();
+    this.keepaliveInFlight = true;
+    try {
+      const result = await elm.command(testerPresent, {
+        timeoutMs: probeTimeoutMs(protocol),
+        quiet: true,
+      });
+      if (result.ok && !isNegativeResponse(result)) {
+        this.keepaliveFails = 0;
+        return;
+      }
+      this.keepaliveFails++;
+    } catch {
+      this.keepaliveFails++;
+    } finally {
+      this.keepaliveInFlight = false;
+    }
+
+    if (this.keepaliveFails >= 2) {
+      const recovered = await this.recoverSession();
+      if (!recovered) {
+        // Если ЭБУ не поддерживает TesterPresent, не спамим шину.
+        this.stopKeepalive();
+        this.log("info", "Автоподдержка сессии отключена: ЭБУ не ответил на TesterPresent.");
+      }
+    }
+  }
+
+  /**
+   * Sirius 32 и некоторые другие K-line ЭБУ сбрасывают диагностическую
+   * сессию примерно через 5 секунд. TesterPresent поддерживает её, а при
+   * потере ответа нужна повторная 5-baud инициализация K-line.
+   */
+  private async ensureSession(elm: Elm327Client): Promise<boolean> {
+    const profile = this.profile;
+    if (!profile || !isKlineProtocol(this.currentProtocol())) return true;
+    const testerPresent = profile.testerPresent;
+    if (!testerPresent) return true;
+
+    const protocol = this.currentProtocol();
+    try {
+      const result = await elm.command(testerPresent, {
+        timeoutMs: probeTimeoutMs(protocol),
+        quiet: true,
+      });
+      if (result.ok && !isNegativeResponse(result)) {
+        this.keepaliveFails = 0;
+        return true;
+      }
+    } catch {
+      // Сессия потеряна — ниже переинициализируем K-line.
+    }
+
+    return this.recoverSession();
+  }
+
+  private async recoverSession(): Promise<boolean> {
+    const elm = this.elm;
+    const profile = this.profile;
+    if (!elm?.isOpen || !profile) return false;
+    const protocol = this.currentProtocol();
+    if (!isKlineProtocol(protocol)) return true;
+
+    this.keepaliveFails = 0;
+    try {
+      await elm.command("ATPC", { timeoutMs: 3000, quiet: true });
+      const selected = await elm.command(`ATSP${protocol}`, {
+        timeoutMs: 2000,
+        quiet: true,
+      });
+      if (!selected.ok) return false;
+      await configureProtocolForProfile(elm, profile, protocol);
+
+      let sessionAccepted = (profile.session ?? []).length === 0;
+      for (const sessionCommand of profile.session ?? []) {
+        const result = await elm.command(sessionCommand, {
+          timeoutMs: probeTimeoutMs(protocol),
+          quiet: true,
+        });
+        if (result.ok && !isNegativeResponse(result)) sessionAccepted = true;
+      }
+      if (!sessionAccepted) return false;
+      this.log("info", "Сессия ЭБУ восстановлена после паузы");
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   async raw(command: string): Promise<ElmResult> {
     const elm = this.requireElm();
     const clean = command.trim();
@@ -1085,6 +1254,9 @@ export class VehicleSession {
     }
 
     const source = header.slice(4, 6);
+    const protocol = profile.protocol;
+    const probes = profileProbeCandidates(profile, protocol);
+    const timeoutMs = probeTimeoutMs(protocol);
     const candidates = [
       { address: "10", name: "Injection (0x10)" },
       { address: "7A", name: "Injection Sirius (0x7A)" },
@@ -1100,19 +1272,55 @@ export class VehicleSession {
     const found: { address: string; name: string; answered: boolean }[] = [];
     try {
       for (const candidate of candidates) {
-        await elm.command(`ATSH 81 ${candidate.address} ${source}`, { timeoutMs: 2000 });
-        const result = await elm.command(profile.probe ?? "3E 00", {
-          timeoutMs: 1500,
-          quiet: true,
-        });
-        found.push({ ...candidate, answered: result.ok });
-        this.log(
-          result.ok ? "ok" : "info",
-          `Адрес ${candidate.address} (${candidate.name}): ${result.ok ? "отвечает" : "нет ответа"}`,
-        );
+        const candidateHeader = `81${candidate.address}${source}`;
+        try {
+          // Смена адреса на K-line требует повторной 5-baud инициализации.
+          await elm.command("ATPC", { timeoutMs: 3000, quiet: true });
+          await elm.command(`ATSP${protocol}`, { timeoutMs: 2000, quiet: true });
+          await configureProtocolForProfile(
+            elm,
+            { ...profile, header: candidateHeader },
+            protocol,
+          );
+
+          let answered = false;
+          for (const probe of probes) {
+            const result = await elm.command(probe, { timeoutMs, quiet: true });
+            if (result.ok && !isNegativeResponse(result)) {
+              answered = true;
+              break;
+            }
+          }
+          found.push({ ...candidate, answered });
+          this.log(
+            answered ? "ok" : "info",
+            `Адрес ${candidate.address} (${candidate.name}): ${answered ? "отвечает" : "нет ответа"}`,
+          );
+        } catch (error) {
+          found.push({ ...candidate, answered: false });
+          this.log(
+            "info",
+            `Адрес ${candidate.address} (${candidate.name}): ${error instanceof Error ? error.message : String(error)}`,
+          );
+        }
       }
     } finally {
-      await elm.command(`ATSH ${spacedHex(header)}`, { timeoutMs: 2000 });
+      // Возвращаем адаптер к профилю, с которого начали поиск.
+      try {
+        await elm.command("ATPC", { timeoutMs: 3000, quiet: true });
+        await elm.command(`ATSP${protocol}`, { timeoutMs: 2000, quiet: true });
+        await configureProtocolForProfile(elm, profile, protocol);
+        // Поиск адресов сбрасывает сессию — возвращаем её для дальнейших команд.
+        for (const sessionCommand of profile.session ?? []) {
+          await elm.command(sessionCommand, {
+            timeoutMs: probeTimeoutMs(protocol),
+            quiet: true,
+          });
+        }
+      } catch {
+        // Если адаптер не отвечает, состояние подключения уже будет проверено при следующем запросе.
+      }
+      await elm.command(`ATSH ${spacedHex(header)}`, { timeoutMs: 2000 }).catch(() => undefined);
       this.state.scanning = false;
       this.emitState();
     }

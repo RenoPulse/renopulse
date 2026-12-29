@@ -172,6 +172,8 @@ export interface EcuProfile {
   session?: string[];
   probe?: string;
   testerPresent?: string;
+  /** Команды чтения VIN в порядке приоритета (по умолчанию 09 02, 1A 90, 1A 91). */
+  vinCommands?: string[];
   fan: {
     low: FanAction;
     high: FanAction;

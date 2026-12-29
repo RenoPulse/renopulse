@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import loganProfile from "../../profiles/logan-1-ems3132.json";
+import siriusProfile from "../../profiles/renault-kline-sirius32.json";
 import type { Transport } from "../serial/transport";
 import type { EcuProfile } from "../types";
 import { configureProtocolForProfile, Elm327Client } from "./elm327";
@@ -107,6 +108,9 @@ test("Renault K-line fallback uses the ECU physical init and wakeup address", as
     if (command === "3E 00") {
       return respond(protocol === "4" ? "7E 00\r>" : "NO DATA\r>");
     }
+    if (command === "10 A0" || command === "21 80" || command === "01 00") {
+      return respond("NO DATA\r>");
+    }
     if (command === "ATDP") return respond("ISO 14230-4 (KWP 5BAUD)\r>");
     if (command === "ATDPN") return respond("4\r>");
     if (command === "ATRV") return respond("12.4V\r>");
@@ -121,6 +125,103 @@ test("Renault K-line fallback uses the ECU physical init and wakeup address", as
   expect(commands).toContain("ATWM 81 10 F1 3E");
   expect(commands).toContain("ATSW 96");
   expect(commands.indexOf("ATIIA 10")).toBeGreaterThan(commands.indexOf("ATSP4"));
+});
+
+test("Sirius 32 profile selects KWP 5-baud with 10 A0 on address 0x7A", async () => {
+  const commands: string[] = [];
+  let protocol = "";
+  const { transport } = fakeTransport((command, respond) => {
+    commands.push(command);
+    if (command === "ATI") return respond("ELM327 v2.3\r>");
+    if (command.startsWith("ATSP")) {
+      protocol = command.slice(4);
+      return respond("OK\r>");
+    }
+    if (command === "10 A0") return respond(protocol === "4" ? "50 3C\r>" : "NO DATA\r>");
+    if (command === "3E 00") return respond(protocol === "4" ? "7F 3E 12\r>" : "NO DATA\r>");
+    if (command === "ATDP") return respond("ISO 14230-4 (KWP 5BAUD)\r>");
+    if (command === "ATDPN") return respond("4\r>");
+    if (command === "ATRV") return respond("12.4V\r>");
+    respond("OK\r>");
+  });
+  const elm = new Elm327Client(transport);
+
+  const info = await elm.init(siriusProfile as EcuProfile);
+
+  expect(info.protocolUsed).toBe("4");
+  expect(commands).toContain("ATSH 81 7A F1");
+  expect(commands).toContain("ATIIA 7A");
+  expect(commands.indexOf("10 A0")).toBeGreaterThan(commands.indexOf("ATSP4"));
+});
+
+test("negative probe responses do not pass ECU detection", async () => {
+  const { transport } = fakeTransport((command, respond) => {
+    if (command === "ATI") return respond("ELM327 v2.3\r>");
+    if (command.startsWith("ATSP")) return respond("OK\r>");
+    if (command === "3E 00") return respond("7F 3E 12\r>");
+    if (command === "10 A0") return respond("7F 10 12\r>");
+    if (command === "21 80") return respond("7F 21 12\r>");
+    if (command === "01 00") return respond("7F 01 11\r>");
+    respond("OK\r>");
+  });
+  const elm = new Elm327Client(transport);
+  const profile: EcuProfile = {
+    id: "negative-test",
+    name: "Negative test",
+    vehicle: "Test",
+    ecu: "Test",
+    protocol: "4",
+    protocolCandidates: ["4"],
+    header: "817AF1",
+    probe: "3E 00",
+    fan: { low: { type: "none" }, high: { type: "none" } },
+  };
+
+  await expect(elm.init(profile)).rejects.toThrow("ЭБУ не отвечает");
+});
+
+test("continuous K-line response is parsed as hex bytes", async () => {
+  const { transport } = fakeTransport((command, respond) => {
+    if (command === "21 81") {
+      return respond("618158374C4C535241484837483131323430383D27\r>");
+    }
+    respond("OK\r>");
+  });
+  const elm = new Elm327Client(transport);
+
+  const result = await elm.command("21 81", { timeoutMs: 200 });
+
+  expect(result.ok).toBe(true);
+  expect(result.hex).toBe("618158374C4C535241484837483131323430383D27");
+});
+
+test("NO DATA is not converted into fake hex bytes", async () => {
+  const { transport } = fakeTransport((command, respond) => {
+    if (command === "ATSP4") return respond("OK\r>");
+    if (command === "01 00") return respond("NO DATA\r>");
+    respond("OK\r>");
+  });
+  const elm = new Elm327Client(transport);
+
+  const result = await elm.command("01 00", { timeoutMs: 200 });
+
+  expect(result.ok).toBe(false);
+  expect(result.hex).toBe("");
+  expect(result.error).toBe("Нет ответа от ЭБУ");
+});
+
+test("BUS INIT ERROR is reported instead of being filtered out", async () => {
+  const { transport } = fakeTransport((command, respond) => {
+    if (command === "ATSP4") return respond("OK\r>");
+    if (command === "3E 00") return respond("BUS INIT: ...ERROR\r>");
+    respond("OK\r>");
+  });
+  const elm = new Elm327Client(transport);
+
+  const result = await elm.command("3E 00", { timeoutMs: 200 });
+
+  expect(result.ok).toBe(false);
+  expect(result.error).toBe("BUS INIT: ERROR");
 });
 
 test("a fragmented late reply is discarded before the next command is written", async () => {
