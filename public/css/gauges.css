@@ -1,0 +1,131 @@
+/* ---------- Gauges ---------- */
+
+.gauges {
+  display: grid;
+  grid-template-columns: 1.12fr 1.12fr 0.86fr;
+  gap: 16px;
+}
+
+.gauge-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 14px 14px 12px;
+}
+
+.gauge-wrap {
+  position: relative;
+  width: 100%;
+  max-width: 218px;
+  aspect-ratio: 1;
+}
+
+.gauge {
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+.arc-bg {
+  fill: none;
+  stroke: #19232e;
+  stroke-width: 11;
+  stroke-linecap: round;
+}
+
+.arc-value {
+  fill: none;
+  stroke: var(--amber);
+  stroke-width: 11;
+  stroke-linecap: round;
+  transition: stroke-dashoffset 0.45s cubic-bezier(0.2, 0.8, 0.2, 1), stroke 0.3s;
+  filter: drop-shadow(0 0 7px rgba(255, 176, 32, 0.35));
+}
+
+.coolant-arc.hot {
+  stroke: var(--red);
+  filter: drop-shadow(0 0 9px rgba(255, 77, 79, 0.5));
+}
+
+.rpm-arc {
+  stroke: var(--blue);
+  filter: drop-shadow(0 0 7px rgba(76, 201, 240, 0.35));
+}
+
+.ticks line {
+  stroke: #34465a;
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+
+.ticks line.major {
+  stroke: #5b7189;
+  stroke-width: 2.5;
+}
+
+.needle {
+  stroke: #eef4fa;
+  stroke-width: 3;
+  stroke-linecap: round;
+  transform-origin: 100px 100px;
+  transition: transform 0.45s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.needle-hub {
+  fill: #eef4fa;
+  stroke: #0d1218;
+  stroke-width: 3;
+}
+
+.gauge-readout {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  padding-top: 34px;
+  pointer-events: none;
+}
+
+.gauge-readout span {
+  font-size: 36px;
+  font-weight: 700;
+  letter-spacing: -1.5px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+
+.gauge-readout small {
+  align-self: flex-end;
+  margin-bottom: 5px;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.gauge-label {
+  margin-top: 2px;
+  color: #c2cedb;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.gauge-state {
+  margin-top: 3px;
+  color: var(--dim);
+  font-size: 10.5px;
+  letter-spacing: 0.6px;
+  text-transform: uppercase;
+}
+
+.gauge-state.ok {
+  color: var(--green);
+}
+
+.gauge-state.warn {
+  color: var(--amber);
+}
+
+.gauge-state.bad {
+  color: var(--red);
+}

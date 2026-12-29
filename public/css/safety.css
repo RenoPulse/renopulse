@@ -1,0 +1,38 @@
+/* ---------- Safety ---------- */
+
+.safety-card {
+  display: flex;
+  gap: 12px;
+  padding: 14px 16px;
+  border: 1px solid rgba(255, 176, 32, 0.18);
+  border-radius: 14px;
+  background: rgba(255, 176, 32, 0.045);
+}
+
+.safety-icon {
+  width: 28px;
+  height: 28px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border-radius: 8px;
+  background: rgba(255, 176, 32, 0.12);
+  color: var(--amber);
+  font-size: 15px;
+}
+
+.safety-card strong {
+  display: block;
+  margin-bottom: 3px;
+  color: #e6d5b4;
+  font-size: 11.5px;
+  letter-spacing: 0.5px;
+  text-transform: uppercase;
+}
+
+.safety-card p {
+  margin: 0;
+  color: #9b8f7a;
+  font-size: 11.5px;
+  line-height: 1.5;
+}

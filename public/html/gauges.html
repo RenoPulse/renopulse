@@ -1,0 +1,63 @@
+<div class="gauges">
+  <article class="card gauge-card">
+    <div class="gauge-wrap">
+      <svg viewBox="0 0 200 200" class="gauge">
+        <path class="arc-bg" d="M 43.43 156.57 A 80 80 0 1 1 156.57 156.57" pathLength="100" />
+        <path
+          class="arc-value coolant-arc"
+          id="coolant-arc"
+          d="M 43.43 156.57 A 80 80 0 1 1 156.57 156.57"
+          pathLength="100"
+          stroke-dasharray="100"
+          stroke-dashoffset="100"
+        />
+        <g id="coolant-ticks" class="ticks"></g>
+        <line class="needle" id="coolant-needle" x1="100" y1="100" x2="100" y2="38" />
+        <circle class="needle-hub" cx="100" cy="100" r="7" />
+      </svg>
+      <div class="gauge-readout">
+        <span id="coolant-value">—</span><small>°C</small>
+      </div>
+    </div>
+    <div class="gauge-label">Охлаждающая жидкость</div>
+    <div class="gauge-state" id="coolant-state">нет данных</div>
+  </article>
+
+  <article class="card gauge-card">
+    <div class="gauge-wrap">
+      <svg viewBox="0 0 200 200" class="gauge">
+        <path class="arc-bg" d="M 43.43 156.57 A 80 80 0 1 1 156.57 156.57" pathLength="100" />
+        <path
+          class="arc-value rpm-arc"
+          id="rpm-arc"
+          d="M 43.43 156.57 A 80 80 0 1 1 156.57 156.57"
+          pathLength="100"
+          stroke-dasharray="100"
+          stroke-dashoffset="100"
+        />
+        <g id="rpm-ticks" class="ticks"></g>
+        <line class="needle" id="rpm-needle" x1="100" y1="100" x2="100" y2="38" />
+        <circle class="needle-hub" cx="100" cy="100" r="7" />
+      </svg>
+      <div class="gauge-readout">
+        <span id="rpm-value">—</span><small>об/мин</small>
+      </div>
+    </div>
+    <div class="gauge-label">Обороты двигателя</div>
+    <div class="gauge-state" id="rpm-state">нет данных</div>
+  </article>
+
+  <article class="card voltage-card">
+    <div class="volt-top">
+      <span class="volt-icon">⚡</span>
+      <span class="volt-label">Бортовая сеть</span>
+    </div>
+    <div class="volt-value"><span id="voltage-value">—</span><small>В</small></div>
+    <div class="volt-bar"><i id="voltage-bar"></i></div>
+    <div class="volt-hint" id="voltage-hint">нет данных</div>
+    <div class="volt-rows">
+      <div><span>Дроссель</span><b id="fuel-value">—</b></div>
+      <div><span>Скорость</span><b id="speed-value">—</b></div>
+    </div>
+  </article>
+</div>

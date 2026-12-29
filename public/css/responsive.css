@@ -1,0 +1,147 @@
+/* ---------- Responsive ---------- */
+
+@media (max-width: 1420px) {
+  .grid {
+    grid-template-columns: 300px minmax(0, 1fr) 330px;
+  }
+
+  .gauges {
+    grid-template-columns: 1fr 1fr 0.8fr;
+  }
+
+  .gauge-readout span {
+    font-size: 32px;
+  }
+}
+
+@media (max-width: 1250px) {
+  .grid {
+    grid-template-columns: 330px minmax(0, 1fr);
+  }
+
+  .col-center {
+    grid-column: 2;
+    order: 0;
+  }
+
+  .col-right {
+    grid-column: 1 / -1;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    align-items: start;
+  }
+
+  .gauges {
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .voltage-card {
+    grid-column: 1 / -1;
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px;
+  }
+
+  .voltage-card .volt-bar {
+    width: 100%;
+  }
+
+  .volt-rows {
+    flex: 1;
+    min-width: 180px;
+    border-top: none;
+    padding-top: 0;
+  }
+
+  .log-card {
+    min-height: 300px;
+  }
+}
+
+@media (max-width: 900px) {
+  .app {
+    padding: 12px;
+  }
+
+  .topbar {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .top-status {
+    justify-content: flex-start;
+  }
+
+  .grid {
+    grid-template-columns: 1fr;
+  }
+
+  .col-left {
+    order: 0;
+  }
+
+  .col-center {
+    grid-column: auto;
+    order: 1;
+  }
+
+  .col-right {
+    grid-column: auto;
+    grid-template-columns: 1fr;
+    order: 2;
+  }
+
+  .fan-buttons {
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .fan-btn.stop {
+    grid-column: 1 / -1;
+    min-height: 78px;
+    flex-direction: row;
+    gap: 12px;
+    justify-content: center;
+  }
+
+  .fan-btn.stop .stop-icon {
+    margin: 0;
+  }
+
+  .fan-btn.stop .fan-title,
+  .fan-btn.stop .fan-sub {
+    align-self: center;
+  }
+}
+
+@media (max-width: 560px) {
+  .gauges {
+    grid-template-columns: 1fr;
+  }
+
+  .gauge-wrap {
+    max-width: 200px;
+  }
+
+  .fan-buttons {
+    grid-template-columns: 1fr;
+  }
+
+  .fan-btn.stop {
+    grid-column: auto;
+    min-height: 82px;
+  }
+
+  .advanced-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .row.two {
+    grid-template-columns: 1fr;
+  }
+
+  .raw-hint {
+    display: none;
+  }
+}

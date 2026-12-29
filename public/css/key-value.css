@@ -1,0 +1,40 @@
+/* ---------- Key/value ---------- */
+
+.kv {
+  margin: 0 0 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+}
+
+.kv > div {
+  display: grid;
+  grid-template-columns: 66px 1fr;
+  gap: 8px;
+  align-items: baseline;
+  padding: 7px 0;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.035);
+}
+
+.kv > div:last-child {
+  border-bottom: none;
+}
+
+.kv dt {
+  color: var(--dim);
+  font-size: 10.5px;
+  letter-spacing: 0.6px;
+  text-transform: uppercase;
+}
+
+.kv dd {
+  margin: 0;
+  color: #cfdae6;
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+}
+
+.kv dd.mono {
+  font-size: 12px;
+  letter-spacing: 0.3px;
+}

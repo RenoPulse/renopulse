@@ -1,0 +1,26 @@
+<aside class="col col-right">
+  <section class="card live-card">
+    <div class="card-head">
+      <h2>Параметры</h2>
+      <span class="live-dot" id="live-dot"></span>
+    </div>
+    <div class="live-list" id="live-list"></div>
+    <div class="record-panel">
+      <button class="btn btn-ghost" id="btn-record-toggle">● Запись CSV</button>
+      <a class="link-btn" href="/api/recording.csv" download id="record-download">Скачать</a>
+      <span class="record-status" id="record-status">не записывается</span>
+    </div>
+  </section>
+
+  <section class="card log-card">
+    <div class="card-head">
+      <h2>Журнал</h2>
+      <div class="log-tools">
+        <label class="switch"><input type="checkbox" id="log-autoscroll" checked /><span>Авто</span></label>
+        <a class="link-btn" href="/api/logfile" download title="Скачать подробный файл диагностики">Скачать</a>
+        <button class="link-btn" id="btn-log-clear">Очистить</button>
+      </div>
+    </div>
+    <div class="log" id="log"></div>
+  </section>
+</aside>

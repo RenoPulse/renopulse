@@ -1,0 +1,31 @@
+<div class="modal-backdrop" id="modal" hidden>
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+    <div class="modal-head">
+      <h3 id="modal-title">Подтверждение теста</h3>
+      <button class="icon-btn" id="modal-close" aria-label="Закрыть">✕</button>
+    </div>
+    <div class="modal-body">
+      <div class="modal-fan" id="modal-fan">
+        <svg viewBox="0 0 64 64" aria-hidden="true">
+          <g fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round">
+            <circle cx="32" cy="32" r="4.5" fill="currentColor" stroke="none" />
+            <path d="M32 27.5c0-9 3-15.5 9-15.5 5 0 8 4 8 8 0 6-6 10-13 10" />
+            <path d="M32 27.5c0-9 3-15.5 9-15.5 5 0 8 4 8 8 0 6-6 10-13 10" transform="rotate(120 32 32)" />
+            <path d="M32 27.5c0-9 3-15.5 9-15.5 5 0 8 4 8 8 0 6-6 10-13 10" transform="rotate(240 32 32)" />
+          </g>
+        </svg>
+      </div>
+      <p id="modal-text">Будет включена 1-я скорость вентилятора.</p>
+      <ul class="checklist">
+        <li><label><input type="checkbox" data-check /> Зажигание включено, двигатель не работает</label></li>
+        <li><label><input type="checkbox" data-check /> Автомобиль на нейтрали / на парковке</label></li>
+        <li><label><input type="checkbox" data-check /> Под капотом нет людей и посторонних предметов</label></li>
+      </ul>
+      <p class="modal-warn">Вентилятор может включиться внезапно. Не подносите руки к крыльчатке.</p>
+    </div>
+    <div class="modal-actions">
+      <button class="btn btn-ghost" id="modal-cancel">Отмена</button>
+      <button class="btn btn-danger" id="modal-confirm" disabled>Запустить</button>
+    </div>
+  </div>
+</div>

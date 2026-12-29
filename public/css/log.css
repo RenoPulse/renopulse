@@ -1,0 +1,114 @@
+/* ---------- Log ---------- */
+
+.log-card {
+  display: flex;
+  flex-direction: column;
+  min-height: 260px;
+}
+
+.log-tools {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--dim);
+  font-size: 10.5px;
+  cursor: pointer;
+  user-select: none;
+}
+
+.switch input {
+  appearance: none;
+  width: 28px;
+  height: 16px;
+  margin: 0;
+  border-radius: 999px;
+  background: #1a242f;
+  border: 1px solid var(--border);
+  position: relative;
+  cursor: pointer;
+  transition: background 0.2s;
+}
+
+.switch input::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: #6b7c8e;
+  transition: transform 0.2s, background 0.2s;
+}
+
+.switch input:checked {
+  background: rgba(255, 176, 32, 0.25);
+  border-color: rgba(255, 176, 32, 0.45);
+}
+
+.switch input:checked::after {
+  transform: translateX(12px);
+  background: var(--amber);
+}
+
+.log {
+  flex: 1;
+  height: 238px;
+  overflow: auto;
+  padding: 2px 2px 2px 0;
+  font-family: var(--mono);
+  font-size: 10.8px;
+  line-height: 1.55;
+  scrollbar-width: thin;
+}
+
+.log-entry {
+  display: grid;
+  grid-template-columns: 52px 1fr;
+  gap: 7px;
+  padding: 1px 0;
+}
+
+.log-time {
+  color: #3f4d5c;
+  font-variant-numeric: tabular-nums;
+}
+
+.log-msg {
+  color: #9fb0c3;
+  overflow-wrap: anywhere;
+}
+
+.log-entry.tx .log-msg {
+  color: #6fb7e8;
+}
+
+.log-entry.rx .log-msg {
+  color: #7e90a4;
+}
+
+.log-entry.ok .log-msg {
+  color: var(--green);
+}
+
+.log-entry.warn .log-msg {
+  color: var(--amber);
+}
+
+.log-entry.error .log-msg {
+  color: #ff8082;
+}
+
+.log-empty {
+  padding: 18px 0;
+  color: var(--dim);
+  font-family: var(--sans);
+  font-size: 11.5px;
+  text-align: center;
+}

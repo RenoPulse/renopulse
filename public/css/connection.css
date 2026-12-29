@@ -1,0 +1,50 @@
+/* ---------- Connection card ---------- */
+
+.profile-hint {
+  margin: 11px 0 13px;
+  color: var(--dim);
+  font-size: 11.5px;
+  line-height: 1.45;
+  min-height: 32px;
+}
+
+.hint-ok {
+  color: var(--green);
+}
+
+.hint-warn {
+  color: var(--amber);
+}
+
+.conn-note {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-top: 11px;
+  color: var(--dim);
+  font-size: 11.5px;
+}
+
+.conn-note .dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--dim);
+}
+
+.conn-note.ok {
+  color: var(--green);
+}
+
+.conn-note.ok .dot {
+  background: var(--green);
+  box-shadow: 0 0 8px rgba(53, 211, 153, 0.8);
+}
+
+.conn-note.warn {
+  color: var(--amber);
+}
+
+.conn-note.warn .dot {
+  background: var(--amber);
+}

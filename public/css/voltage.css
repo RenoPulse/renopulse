@@ -1,0 +1,103 @@
+/* ---------- Voltage ---------- */
+
+.voltage-card {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 10px;
+  padding: 18px;
+}
+
+.volt-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.volt-icon {
+  width: 28px;
+  height: 28px;
+  display: grid;
+  place-items: center;
+  border-radius: 8px;
+  background: rgba(255, 176, 32, 0.1);
+  color: var(--amber);
+  font-size: 15px;
+}
+
+.volt-label {
+  color: var(--dim);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.7px;
+  text-transform: uppercase;
+}
+
+.volt-value {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+  font-variant-numeric: tabular-nums;
+}
+
+.volt-value span {
+  font-size: 38px;
+  font-weight: 720;
+  letter-spacing: -1.5px;
+  line-height: 1;
+}
+
+.volt-value small {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.volt-bar {
+  height: 5px;
+  border-radius: 3px;
+  background: #18222c;
+  overflow: hidden;
+}
+
+.volt-bar i {
+  display: block;
+  height: 100%;
+  width: 0;
+  border-radius: 3px;
+  background: linear-gradient(90deg, var(--red), var(--amber) 35%, var(--green) 70%);
+  transition: width 0.4s ease;
+}
+
+.volt-hint {
+  color: var(--dim);
+  font-size: 11px;
+}
+
+.volt-rows {
+  margin-top: 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 10px;
+  border-top: 1px solid rgba(255, 255, 255, 0.05);
+}
+
+.volt-rows > div {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.volt-rows span {
+  color: var(--dim);
+  font-size: 10.5px;
+  letter-spacing: 0.5px;
+  text-transform: uppercase;
+}
+
+.volt-rows b {
+  color: #cfdae6;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}

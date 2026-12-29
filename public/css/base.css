@@ -1,0 +1,70 @@
+:root {
+  --bg: #06080b;
+  --panel: #0d1218;
+  --panel-2: #111923;
+  --panel-3: #151f2a;
+  --border: #1c2733;
+  --border-soft: #16202a;
+  --text: #e8eef5;
+  --muted: #8b9aac;
+  --dim: #5b6a7b;
+  --amber: #ffb020;
+  --amber-2: #ff8a00;
+  --red: #ff4d4f;
+  --green: #35d399;
+  --blue: #4cc9f0;
+  --violet: #a78bfa;
+  --radius: 18px;
+  --mono: "Cascadia Code", "Cascadia Mono", "JetBrains Mono", Consolas, "Courier New", monospace;
+  --sans: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, Roboto, sans-serif;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  min-height: 100%;
+}
+
+body {
+  margin: 0;
+  color: var(--text);
+  font-family: var(--sans);
+  font-size: 14px;
+  background:
+    radial-gradient(900px 520px at 18% -10%, rgba(255, 176, 32, 0.09), transparent 60%),
+    radial-gradient(800px 500px at 92% 0%, rgba(76, 201, 240, 0.06), transparent 55%),
+    radial-gradient(700px 700px at 60% 120%, rgba(255, 77, 79, 0.05), transparent 60%),
+    var(--bg);
+  background-attachment: fixed;
+}
+
+body::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  background-image:
+    linear-gradient(rgba(255, 255, 255, 0.018) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(255, 255, 255, 0.018) 1px, transparent 1px);
+  background-size: 44px 44px;
+  mask-image: radial-gradient(circle at 50% 0%, #000 0%, transparent 78%);
+  z-index: 0;
+}
+
+.app {
+  position: relative;
+  z-index: 1;
+  width: min(1640px, 100%);
+  margin: 0 auto;
+  padding: 18px 22px 26px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.mono {
+  font-family: var(--mono);
+}

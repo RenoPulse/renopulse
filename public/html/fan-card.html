@@ -1,0 +1,88 @@
+<section class="card fan-card" id="fan-card">
+  <div class="fan-head">
+    <div>
+      <h2>Тест вентилятора</h2>
+      <p>Принудительное включение 1-й и 2-й скорости через ЭБУ</p>
+    </div>
+    <div class="fan-timer" id="fan-timer">
+      <svg viewBox="0 0 48 48">
+        <circle class="timer-bg" cx="24" cy="24" r="20" />
+        <circle class="timer-value" id="fan-ring" cx="24" cy="24" r="20" pathLength="100" stroke-dasharray="100" stroke-dashoffset="100" />
+      </svg>
+      <span id="fan-seconds">—</span>
+    </div>
+  </div>
+
+  <div class="fan-buttons">
+    <button class="fan-btn" id="fan-low" data-speed="1">
+      <span class="fan-icon">
+        <svg viewBox="0 0 64 64" aria-hidden="true">
+          <g fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round">
+            <circle cx="32" cy="32" r="4.5" fill="currentColor" stroke="none" />
+            <path d="M32 27.5c0-9 3-15.5 9-15.5 5 0 8 4 8 8 0 6-6 10-13 10" />
+            <path d="M32 27.5c0-9 3-15.5 9-15.5 5 0 8 4 8 8 0 6-6 10-13 10" transform="rotate(120 32 32)" />
+            <path d="M32 27.5c0-9 3-15.5 9-15.5 5 0 8 4 8 8 0 6-6 10-13 10" transform="rotate(240 32 32)" />
+          </g>
+        </svg>
+      </span>
+      <span class="fan-title">1-я скорость</span>
+      <span class="fan-sub">Низкая · реле</span>
+      <span class="fan-state">Выкл</span>
+    </button>
+
+    <button class="fan-btn" id="fan-high" data-speed="2">
+      <span class="fan-icon fast">
+        <svg viewBox="0 0 64 64" aria-hidden="true">
+          <g fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round">
+            <circle cx="32" cy="32" r="4.5" fill="currentColor" stroke="none" />
+            <path d="M32 27.5c0-9 3-15.5 9-15.5 5 0 8 4 8 8 0 6-6 10-13 10" />
+            <path d="M32 27.5c0-9 3-15.5 9-15.5 5 0 8 4 8 8 0 6-6 10-13 10" transform="rotate(120 32 32)" />
+            <path d="M32 27.5c0-9 3-15.5 9-15.5 5 0 8 4 8 8 0 6-6 10-13 10" transform="rotate(240 32 32)" />
+          </g>
+        </svg>
+      </span>
+      <span class="fan-title">2-я скорость</span>
+      <span class="fan-sub">Высокая · реле + резистор</span>
+      <span class="fan-state">Выкл</span>
+    </button>
+
+    <button class="fan-btn stop" id="fan-stop" disabled>
+      <span class="stop-icon">■</span>
+      <span class="fan-title">СТОП</span>
+      <span class="fan-sub">Снять управление</span>
+      <span class="fan-state">&nbsp;</span>
+    </button>
+  </div>
+
+  <div class="fan-footer">
+    <div class="fan-status" id="fan-status">Вентилятор не активен</div>
+    <label class="fan-duration">
+      <span>Автостоп</span>
+      <select id="fan-duration">
+        <option value="10">10 с</option>
+        <option value="20" selected>20 с</option>
+        <option value="30">30 с</option>
+        <option value="60">60 с</option>
+      </select>
+    </label>
+  </div>
+
+  <details class="fan-advanced">
+    <summary>Параметры команд (для продвинутых)</summary>
+    <div class="advanced-grid">
+      <label class="field">
+        <span>ID низкой скорости</span>
+        <input id="fan-id-low" class="mono" maxlength="8" placeholder="9F" spellcheck="false" />
+      </label>
+      <label class="field">
+        <span>ID высокой скорости</span>
+        <input id="fan-id-high" class="mono" maxlength="8" placeholder="A0" spellcheck="false" />
+      </label>
+      <button class="btn btn-ghost" id="btn-apply-ids">Применить ID</button>
+    </div>
+    <p class="hint">
+      KWP2000: <code>30 ID 00 0A</code> · UDS: <code>31 01 ID</code>. Меняйте только если
+      знаете идентификаторы своего ЭБУ (DDT2000 / Renault Clip).
+    </p>
+  </details>
+</section>

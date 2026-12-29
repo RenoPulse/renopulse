@@ -1,0 +1,86 @@
+<aside class="col col-left">
+  <section class="card">
+    <div class="card-head">
+      <h2>Подключение</h2>
+      <span class="badge" id="conn-mode">USB</span>
+    </div>
+
+    <label class="field">
+      <span>COM-порт</span>
+      <div class="row">
+        <select id="port-select"></select>
+        <button class="icon-btn" id="btn-refresh-ports" title="Обновить список портов">⟳</button>
+      </div>
+    </label>
+
+    <div class="row two">
+      <label class="field">
+        <span>Скорость</span>
+        <select id="baud-select">
+          <option value="">Авто</option>
+          <option value="38400">38400</option>
+          <option value="115200">115200</option>
+          <option value="9600">9600</option>
+        </select>
+      </label>
+      <label class="field">
+        <span>Профиль ЭБУ</span>
+        <select id="profile-select"></select>
+      </label>
+    </div>
+
+    <p class="profile-hint" id="profile-hint"></p>
+
+    <button class="btn btn-primary btn-block" id="btn-connect">Подключиться</button>
+    <div class="conn-note" id="conn-note">
+      <span class="dot small"></span> Зажигание включено, двигатель заглушён
+    </div>
+    <button class="btn btn-ghost btn-block hw-test-btn" id="btn-hw-test">Проверить драйвер и кабель</button>
+    <button class="btn btn-ghost btn-block hw-test-btn" id="btn-profile-detect">Подобрать профиль Logan</button>
+    <div class="hw-test" id="hw-test" hidden></div>
+    <div class="hw-test" id="profile-detect" hidden></div>
+  </section>
+
+  <section class="card">
+    <div class="card-head">
+      <h2>Автомобиль</h2>
+      <button class="link-btn" id="btn-identity">Обновить</button>
+    </div>
+    <dl class="kv">
+      <div><dt>VIN</dt><dd class="mono" id="ecu-vin">—</dd></div>
+      <div><dt>ЭБУ</dt><dd id="ecu-name">—</dd></div>
+      <div><dt>Адрес</dt><dd class="mono" id="ecu-addr">—</dd></div>
+      <div><dt>Адаптер</dt><dd id="ecu-adapter">—</dd></div>
+    </dl>
+    <button class="btn btn-ghost btn-block" id="btn-scan">Поиск ЭБУ на K-line</button>
+    <a class="btn btn-ghost btn-block report-link" href="/api/report" download>Скачать диагностический отчёт</a>
+  </section>
+
+  <section class="card dtc-card">
+    <div class="card-head">
+      <h2>Неисправности</h2>
+      <span class="badge" id="dtc-count">0</span>
+    </div>
+    <div class="dtc-actions">
+      <button class="btn btn-ghost" id="btn-dtc-read">Считать</button>
+      <button class="btn btn-danger-ghost" id="btn-dtc-clear">Стереть</button>
+    </div>
+    <div class="dtc-list empty" id="dtc-list">Коды ещё не считаны</div>
+    <div class="diag-summary" id="diag-summary">
+      <div class="diag-row"><span>MIL / Check Engine</span><b id="mil-state">—</b></div>
+      <div class="diag-row"><span>Readiness</span><b id="readiness-state">—</b></div>
+    </div>
+    <div class="freeze-box" id="freeze-box" hidden></div>
+  </section>
+
+  <section class="card adapt-card" id="adapt-card">
+    <div class="card-head">
+      <h2>Адаптации ЭБУ</h2>
+      <span class="badge zero" id="adapt-badge">—</span>
+    </div>
+    <p class="adapt-hint" id="adapt-hint">Команда сброса задаётся в профиле ЭБУ.</p>
+    <div class="adapt-cmd mono" id="adapt-cmd" hidden></div>
+    <button class="btn btn-danger-ghost btn-block" id="btn-adapt-reset" disabled>Сбросить адаптации</button>
+    <div class="adapt-status" id="adapt-status" hidden></div>
+  </section>
+</aside>

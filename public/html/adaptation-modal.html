@@ -1,0 +1,22 @@
+<div class="modal-backdrop" id="adapt-modal" hidden>
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="adapt-modal-title">
+    <div class="modal-head">
+      <h3 id="adapt-modal-title">Сброс адаптаций ЭБУ</h3>
+      <button class="icon-btn" id="adapt-modal-close" aria-label="Закрыть">✕</button>
+    </div>
+    <div class="modal-body">
+      <p id="adapt-modal-text">Будет выполнен сброс обученных адаптаций двигателя.</p>
+      <p class="adapt-modal-cmd" id="adapt-modal-cmd"></p>
+      <ul class="checklist">
+        <li><label><input type="checkbox" data-adapt-check /> Зажигание включено, двигатель заглушён, стояночный тормоз затянут</label></li>
+        <li><label><input type="checkbox" data-adapt-check /> Я понимаю: обученные значения холостого хода и смеси будут стёрты</label></li>
+        <li><label><input type="checkbox" data-adapt-check /> После сброса я выполню переадаптацию ЭБУ (прогрев и поездку)</label></li>
+      </ul>
+      <p class="modal-warn" id="adapt-modal-warn"></p>
+    </div>
+    <div class="modal-actions">
+      <button class="btn btn-ghost" id="adapt-modal-cancel">Отмена</button>
+      <button class="btn btn-danger" id="adapt-modal-confirm" disabled>Сбросить адаптации</button>
+    </div>
+  </div>
+</div>

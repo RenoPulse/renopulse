@@ -1,0 +1,127 @@
+/* ---------- Top bar ---------- */
+
+.topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
+  padding: 4px 2px 2px;
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.brand-mark {
+  width: 44px;
+  height: 44px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border-radius: 13px;
+  color: #1a1206;
+  background: linear-gradient(145deg, #ffd15c, var(--amber) 45%, var(--amber-2));
+  box-shadow: 0 8px 22px rgba(255, 138, 0, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.5);
+}
+
+.brand-mark svg {
+  width: 30px;
+  height: 30px;
+}
+
+.brand-name {
+  font-size: 21px;
+  font-weight: 750;
+  letter-spacing: -0.4px;
+  line-height: 1.05;
+}
+
+.brand-name span {
+  color: var(--amber);
+}
+
+.brand-sub {
+  margin-top: 3px;
+  color: var(--dim);
+  font-size: 11px;
+  letter-spacing: 0.8px;
+  text-transform: uppercase;
+}
+
+.top-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 34px;
+  padding: 0 12px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: rgba(13, 18, 24, 0.8);
+  color: var(--muted);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.pill b {
+  color: var(--text);
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+
+.pill-label {
+  color: var(--dim);
+  font-size: 10px;
+  letter-spacing: 0.7px;
+  text-transform: uppercase;
+}
+
+.pill .dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--dim);
+  box-shadow: 0 0 0 3px rgba(91, 106, 123, 0.14);
+  transition: background 0.25s, box-shadow 0.25s;
+}
+
+.pill.online {
+  border-color: rgba(53, 211, 153, 0.32);
+  color: var(--green);
+}
+
+.pill.online .dot {
+  background: var(--green);
+  box-shadow: 0 0 0 3px rgba(53, 211, 153, 0.15), 0 0 12px rgba(53, 211, 153, 0.7);
+  animation: pulse 2s infinite;
+}
+
+.pill.busy {
+  border-color: rgba(255, 176, 32, 0.35);
+  color: var(--amber);
+}
+
+.pill.busy .dot {
+  background: var(--amber);
+  box-shadow: 0 0 0 3px rgba(255, 176, 32, 0.14);
+  animation: pulse 1s infinite;
+}
+
+.pill.danger {
+  border-color: rgba(255, 77, 79, 0.4);
+  color: var(--red);
+}
+
+.pill.danger .dot {
+  background: var(--red);
+}
