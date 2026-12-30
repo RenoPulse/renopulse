@@ -40,6 +40,7 @@ test("decodes Sirius/EMS3132 frame 21 AB with DDT byte layout and scaling", asyn
   expect(sample!.openSteps).toBe(18);
   expect(sample!.closeSteps).toBe(12);
   expect(session.state.iac.live.nativeSupported).toBe(true);
+  expect(session.state.iac.live.rpm).toBe(750);
   expect(session.state.live.rpm).toBe(750);
 });
 

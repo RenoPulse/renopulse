@@ -67,6 +67,7 @@ export function buildDiagnosticReport(state: VehicleState, logs: LogEntry[]): st
   const iac = state.iac;
   const iacLiveRows = iac
     ? `<tr><th>Целевой ХХ</th><td>${numberText(iac.live.targetRpm, 0)} об/мин</td></tr>
+       <tr><th>Фактические обороты</th><td>${numberText(iac.live.rpm, 0)} об/мин</td></tr>
        <tr><th>Ошибка ХХ</th><td>${numberText(iac.live.deltaRpm, 0)} об/мин</td></tr>
        <tr><th>Заполнение/RCO РХХ</th><td>${numberText(iac.live.duty, 1)} %</td></tr>
        <tr><th>Обучение РХХ</th><td>${numberText(iac.live.adaptation, 1)} %</td></tr>

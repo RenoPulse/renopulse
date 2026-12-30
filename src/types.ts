@@ -105,6 +105,7 @@ export interface IacLiveState {
   /** null — поддержка ещё не проверялась на этой машине. */
   nativeSupported: boolean | null;
   source: "native" | "obd" | "none";
+  rpm?: number;
   targetRpm?: number;
   deltaRpm?: number;
   duty?: number;
