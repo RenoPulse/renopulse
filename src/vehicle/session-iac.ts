@@ -229,6 +229,28 @@ export class VehicleIac extends VehicleFan {
     });
   }
 
+  startIacInstallPrep(options: { confirm?: boolean }): void {
+    if (options.confirm !== true) throw new Error("Возврат штока РХХ требует явного подтверждения пользователя");
+    const config = this.requireIacConfig();
+    const outputId = normalizeHex(config.outputId ?? "");
+    if (!outputId) throw new Error("В профиле не задан ID Output Control для РХХ");
+    this.assertIacOperationAllowed();
+    const cycles = 1;
+    this.launchIacOperation("install-prep", `30 ${outputId} 00 ${hexByte(cycles)}`, async (control) => {
+      const outcome = await this.runIacOutputTest(outputId, cycles, control, { deadlineMs: 15_000 });
+      return {
+        message: "Возврат штока РХХ выполнен: полный цикл заводского actuator test завершён, клапан остановлен и возвращён под управление ЭБУ.",
+        details: [
+          ...(outcome.details ?? []),
+          "Проверьте положение штока. При необходимости повторите возврат: выполняется ещё один полный цикл actuator test.",
+          "Для гарантированного возврата в исходное положение можно выключить зажигание на 10–15 секунд и включить снова — ЭБУ выполнит самопроверку РХХ.",
+          "Устанавливайте клапан за корпус с исправным уплотнением; не вдавливайте шток рукой.",
+          "После установки выполните сброс обучения РХХ 11 80, запустите двигатель, прогрейте до 80–90 °C и оставьте на холостом ходу 5–10 минут для переобучения.",
+        ],
+      };
+    });
+  }
+
   startIacTargetTest(options: { steps?: number; confirm?: boolean }): void {
     if (options.confirm !== true) throw new Error("Активный тест РХХ требует явного подтверждения пользователя");
     const config = this.requireIacConfig();
@@ -811,6 +833,7 @@ export class VehicleIac extends VehicleFan {
     outputId: string,
     cycles: number,
     control: IacRunControl,
+    options: { deadlineMs?: number } = {},
   ): Promise<IacRunOutcome> {
     const elm = this.requireElm();
     control.progress(0.04, "Проверка безопасности", "Проверяю, что двигатель заглушён");
@@ -847,11 +870,12 @@ export class VehicleIac extends VehicleFan {
       lastStatus = startBytes[2];
       details.push(`ЭБУ принял запуск теста: ${bytesToHex(startBytes)}`);
 
-      const deadline = Date.now() + cycles * 700 + 4500;
+      const totalMs = options.deadlineMs ?? cycles * 700 + 4500;
+      const deadline = Date.now() + totalMs;
       while (Date.now() < deadline) {
         control.throwIfCancelled();
         control.progress(
-          0.25 + 0.65 * clamp((cycles * 700 + 4500 - (deadline - Date.now())) / (cycles * 700 + 4500), 0, 1),
+          0.25 + 0.65 * clamp((totalMs - (deadline - Date.now())) / totalMs, 0, 1),
           "Actuator test РХХ",
           `Клапан управляется ЭБУ; статус: ${OUTPUT_STATUS_TEXT[lastStatus ?? -1] ?? "проверяется"}`,
         );
@@ -882,7 +906,12 @@ export class VehicleIac extends VehicleFan {
       terminalError = error instanceof Error ? error : new Error(String(error));
     }
 
-    if (startAttempted) {
+    const completedNaturally = lastStatus === 2 || lastStatus === 17;
+    if (startAttempted && completedNaturally) {
+      stopConfirmed = true;
+      details.push("ЭБУ уже сообщил о завершении/остановке Output Control; дополнительная команда остановки не требуется, управление возвращено ЭБУ.");
+    }
+    if (startAttempted && !completedNaturally) {
       try {
         const stopResult = await elm.command(stopCommand, { timeoutMs: 3000, quiet: true });
         const stopBytes = positiveService(stopResult, 0x30);

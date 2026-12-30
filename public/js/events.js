@@ -84,6 +84,7 @@ export function bindEvents() {
   $("btn-iac-analysis").addEventListener("click", startIacAnalysis);
   $("btn-iac-output-test").addEventListener("click", () => openIacModal("output"));
   $("btn-iac-removal-prep").addEventListener("click", () => openIacModal("removal"));
+  $("btn-iac-install-prep").addEventListener("click", () => openIacModal("install"));
   $("btn-iac-target-test").addEventListener("click", () => openIacModal("target"));
   $("btn-iac-increase").addEventListener("click", () => openIacModal("increase"));
   $("btn-iac-decrease").addEventListener("click", () => openIacModal("decrease"));

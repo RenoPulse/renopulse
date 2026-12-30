@@ -161,6 +161,7 @@ export function renderIac() {
     analysis: "Пассивный анализ РХХ",
     "output-test": "Actuator test РХХ",
     "removal-prep": "Подготовка РХХ к снятию",
+    "install-prep": "Возврат штока РХХ",
     "target-test": "Активный тест реакции РХХ",
     "target-step": "Сервисная коррекция ХХ",
     "adaptation-reset": "Сброс обучения РХХ",
@@ -179,6 +180,7 @@ export function renderIac() {
   $("btn-iac-analysis").disabled = blocked;
   $("btn-iac-output-test").disabled = blocked || !configured;
   $("btn-iac-removal-prep").disabled = blocked || !configured;
+  $("btn-iac-install-prep").disabled = blocked || !configured;
   $("btn-iac-target-test").disabled = blocked || !configured;
   $("btn-iac-increase").disabled = blocked || !configured;
   $("btn-iac-decrease").disabled = blocked || !configured;

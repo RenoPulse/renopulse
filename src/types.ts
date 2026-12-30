@@ -75,6 +75,7 @@ export type IacOperationKind =
   | "analysis"
   | "output-test"
   | "removal-prep"
+  | "install-prep"
   | "target-test"
   | "target-step"
   | "adaptation-reset";

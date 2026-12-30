@@ -147,7 +147,7 @@ test("IAC adaptation reset uses point command 11 80, not global 11 FF", async ()
   expect(session.state.iac.lastAction?.message).toContain("11 80");
 });
 
-test("output test uses documented Sirius Output Control start/status/stop sequence", async () => {
+test("output test uses documented Sirius Output Control start/status and skips stop after natural completion", async () => {
   const { session, commands } = klineSession(ecu, (command) => {
     if (command === "30 83 00 02") return "70 83 01";
     if (command === "30 83 01 00") return "70 83 02";
@@ -161,9 +161,9 @@ test("output test uses documented Sirius Output Control start/status/stop sequen
   expect(session.state.iac.operation.phase).toBe("Готово");
   expect(commands).toContain("30 83 00 02");
   expect(commands).toContain("30 83 01 00");
-  expect(commands).toContain("30 83 11 00");
-  expect(commands.indexOf("30 83 00 02")).toBeLessThan(commands.indexOf("30 83 11 00"));
+  expect(commands).not.toContain("30 83 11 00");
   expect(session.state.iac.lastAction?.ok).toBe(true);
+  expect((session.state.iac.lastAction?.details ?? []).join("\n")).toContain("дополнительная команда остановки не требуется");
 });
 
 
@@ -182,13 +182,53 @@ test("removal preparation performs a short output test and returns safe removal 
   expect(session.state.iac.operation.phase).toBe("Готово");
   expect(session.state.iac.lastAction?.kind).toBe("removal-prep");
   expect(commands).toContain("30 83 00 02");
-  expect(commands).toContain("30 83 11 00");
-  expect(commands.indexOf("30 83 00 02")).toBeLessThan(commands.indexOf("30 83 11 00"));
+  expect(commands).toContain("30 83 01 00");
   expect(session.state.iac.lastAction?.message).toContain("Конечное положение штока");
   const details = (session.state.iac.lastAction?.details ?? []).join("\n");
   expect(details).toContain("Не тяните и не вдавливайте шток");
   expect(details).toContain("извлекайте клапан целиком за корпус");
   expect(details).toContain("сброс обучения 11 80");
+});
+
+test("install preparation runs a full output cycle and returns rod back instructions", async () => {
+  const { session, commands } = klineSession(ecu, (command) => {
+    if (command === "30 83 00 01") return "70 83 01";
+    if (command === "30 83 01 00") return "70 83 02";
+    if (command === "30 83 11 00") return "70 83 11";
+    return baseHandler(command);
+  });
+
+  expect(() => session.startIacInstallPrep({})).toThrow("подтверждения");
+  session.startIacInstallPrep({ confirm: true });
+  await waitIac(session);
+
+  expect(session.state.iac.operation.phase).toBe("Готово");
+  expect(session.state.iac.lastAction?.kind).toBe("install-prep");
+  expect(session.state.iac.lastAction?.message).toContain("Возврат штока РХХ выполнен");
+  expect(commands).toContain("30 83 00 01");
+  expect(commands).toContain("30 83 01 00");
+  expect(commands).not.toContain("30 83 11 00");
+  expect(session.state.iac.lastAction?.ok).toBe(true);
+  const details = (session.state.iac.lastAction?.details ?? []).join("\n");
+  expect(details).toContain("самопроверку РХХ");
+  expect(details).toContain("не вдавливайте шток рукой");
+  expect(details).toContain("сброс обучения РХХ 11 80");
+});
+
+test("install preparation returns control without sending stop when ECU already rejected stop after finish", async () => {
+  const { session, commands } = klineSession(ecu, (command) => {
+    if (command === "30 83 00 01") return "70 83 01";
+    if (command === "30 83 01 00") return "70 83 02";
+    if (command === "30 83 11 00") return "7F 30 12";
+    return baseHandler(command);
+  });
+
+  session.startIacInstallPrep({ confirm: true });
+  await waitIac(session);
+
+  expect(session.state.iac.operation.phase).toBe("Готово");
+  expect(session.state.iac.lastAction?.ok).toBe(true);
+  expect(commands).not.toContain("30 83 11 00");
 });
 
 test("output test refuses to actuate when engine rpm cannot be verified", async () => {
@@ -225,19 +265,19 @@ test("output test still sends stop when the start command is not confirmed", asy
 test("output test is marked failed when stop is not confirmed", async () => {
   const { session } = klineSession(ecu, (command) => {
     if (command === "30 83 00 02") return "70 83 01";
-    if (command === "30 83 01 00") return "70 83 02";
+    if (command === "30 83 01 00") return "70 83 01";
     if (command === "30 83 11 00") return "NO DATA";
     return baseHandler(command);
   });
 
   session.startIacOutputTest({ cycles: 2, confirm: true });
-  await waitIac(session);
+  await waitIac(session, 9000);
 
   expect(session.state.iac.operation.phase).toBe("Ошибка");
   expect(session.state.iac.lastAction?.ok).toBe(false);
   expect(session.state.iac.operation.message).toContain("остановки РХХ не подтверждена");
   expect((session.state.iac.lastAction?.details ?? []).join("\n")).toContain("Команда остановки не подтверждена");
-});
+}, 12_000);
 
 test("output test stops immediately if the engine starts during actuation", async () => {
   let abReads = 0;
