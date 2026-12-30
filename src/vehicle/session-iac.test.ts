@@ -306,6 +306,28 @@ test("target step sends documented correction command and requires confirmation"
 });
 
 
+test("target step warns not to repeat when an unconfirmed command still changed correction", async () => {
+  let abReads = 0;
+  const { session, commands } = klineSession(ecu, (command) => {
+    if (command === "21 AB") {
+      abReads++;
+      return abReads <= 2
+        ? "61 AB 00 00 02 EE 2E 05 33 00 12 0C"
+        : "61 AB 00 00 02 EE 2E 05 33 01 12 0C";
+    }
+    if (command === "3B D1 10") return "NO DATA";
+    return baseHandler(command);
+  });
+
+  session.startIacTargetStep({ direction: "increase", confirm: true });
+  await waitIac(session);
+
+  expect(session.state.iac.operation.phase).toBe("Ошибка");
+  expect(session.state.iac.operation.message).toContain("уже изменилась");
+  expect(session.state.iac.operation.message).toContain("Не повторяйте команду вслепую");
+  expect(commands.filter((c) => c === "3B D1 10")).toHaveLength(1);
+});
+
 test("target step refuses correction while the vehicle is moving", async () => {
   const { session, commands } = klineSession(ecu, (command) => {
     if (command === "21 A9") return "61 A9 00 00 C0 5A 6C 81 70 32 30 14 2B 64 00 00";

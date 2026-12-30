@@ -1085,8 +1085,13 @@ export class VehicleIac extends VehicleFan {
     const safety = await this.readIacSafetySnapshot(elm);
     this.assertIacCorrectionSafety(safety, "Изменение сервисной коррекции холостого хода");
     const command = direction === "increase" ? config.idleIncrease! : config.idleDecrease!;
-    await this.writeIdleCorrection(elm, command, control, "Изменение коррекции");
-    await control.pause(900);
+    let writeError: Error | null = null;
+    try {
+      await this.writeIdleCorrection(elm, command, control, "Изменение коррекции");
+    } catch (error) {
+      writeError = error instanceof Error ? error : new Error(String(error));
+    }
+    await sleep(900);
     const after = this.profile?.iac?.native
       ? await this.readIacNativeSnapshot(elm, 1500).catch(() => null)
       : null;
@@ -1095,16 +1100,40 @@ export class VehicleIac extends VehicleFan {
       `Отправлена команда ${command}; один шаг по данным DDT равен ${step} об/мин сервисной коррекции целевого холостого хода.`,
       "Это не прямое управление фазами шагового мотора: ЭБУ сам решает, как изменить положение РХХ. Коррекция сохраняется в ЭБУ и может быть отменена противоположной кнопкой или сбросом адаптаций.",
     ];
+    let changeConfirmed: boolean | null = null;
     if (before && after) {
       details.push(
         `Сервисная коррекция до/после: ${before.aftersalesCorrectionRpm ?? "—"} → ${after.aftersalesCorrectionRpm ?? "—"} об/мин; RCO ${before.duty?.toFixed(1) ?? "—"}% → ${after.duty?.toFixed(1) ?? "—"}%.`,
       );
+      if (before.aftersalesCorrectionRpm !== undefined && after.aftersalesCorrectionRpm !== undefined) {
+        changeConfirmed = after.aftersalesCorrectionRpm !== before.aftersalesCorrectionRpm;
+        details.push(changeConfirmed
+          ? "Изменение сервисной коррекции численно подтверждено повторным чтением ЭБУ."
+          : "Сервисная коррекция после команды не изменилась или ЭБУ ещё не обновил значение. Не повторяйте команду несколько раз подряд без проверки показания.");
+      } else {
+        details.push("Не удалось численно подтвердить изменение сервисной коррекции повторным чтением.");
+      }
+    } else {
+      details.push("Не удалось численно подтвердить изменение сервисной коррекции повторным чтением.");
     }
+
+    if (writeError) {
+      const error = new Error(changeConfirmed
+        ? `Ответ ЭБУ на команду не подтверждён (${writeError.message}), но сервисная коррекция уже изменилась. Не повторяйте команду вслепую — сначала проверьте текущее значение.`
+        : `Команда сервисной коррекции не подтверждена (${writeError.message}). Изменение не подтверждено; проверьте текущее значение перед повтором.`);
+      (error as Error & { details?: string[] }).details = details;
+      throw error;
+    }
+
     control.progress(1, "Готово");
     return {
       message: direction === "increase"
-        ? "Целевой холостой ход увеличен на один сервисный шаг"
-        : "Целевой холостой ход уменьшен на один сервисный шаг",
+        ? changeConfirmed === true
+          ? "Целевой холостой ход увеличен на один сервисный шаг"
+          : "Команда увеличения целевого ХХ принята, но изменение коррекции не подтверждено"
+        : changeConfirmed === true
+          ? "Целевой холостой ход уменьшен на один сервисный шаг"
+          : "Команда уменьшения целевого ХХ принята, но изменение коррекции не подтверждено",
       details,
     };
   }
@@ -1126,9 +1155,14 @@ export class VehicleIac extends VehicleFan {
     const bytes = positiveService(result, 0x11);
     await control.pause(800);
     const after = await this.readIacNativeSnapshot(elm, 1600).catch(() => null);
+    const resetConfirmed = after?.adaptation === undefined ? null : Math.abs(after.adaptation) < 0.5;
     control.progress(1, "Готово");
     return {
-      message: "Обучение РХХ сброшено командой 11 80 (apprentissage RR)",
+      message: resetConfirmed === true
+        ? "Обучение РХХ сброшено командой 11 80 и подтверждено повторным чтением"
+        : resetConfirmed === false
+          ? "Команда 11 80 подтверждена ЭБУ, но адаптация пока не вернулась к нулю — выполните переобучение и перепроверьте"
+          : "Команда 11 80 подтверждена ЭБУ, но повторное чтение адаптации недоступно",
       details: [
         `ЭБУ подтвердил сброс: ${bytesToHex(bytes)}.`,
         after?.adaptation !== undefined ? `Текущая адаптация после сброса: ${after.adaptation.toFixed(1)}%.` : "Повторное чтение адаптации после сброса недоступно.",
