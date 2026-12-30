@@ -111,6 +111,27 @@
   background: rgba(244,63,94,.08);
 }
 
+.iac-context {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 9px;
+  font-size: 11px;
+}
+
+.iac-context span {
+  padding: 4px 7px;
+  border-radius: 999px;
+  color: #c5d2e4;
+  background: rgba(96,165,250,.065);
+  border: 1px solid rgba(96,165,250,.13);
+}
+
+.iac-context span.warn {
+  color: #fbbf24;
+  border-color: rgba(251,191,36,.28);
+}
+
 .iac-operation {
   margin-top: 12px;
   padding: 11px;

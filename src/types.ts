@@ -115,6 +115,18 @@ export interface IacLiveState {
   throttleReleased?: boolean;
   acceleratedIdle?: boolean;
   aftersalesCorrectionRpm?: number;
+  injectionMs?: number;
+  enrichmentRaw?: number;
+  richnessOffsetRaw?: number;
+  richnessGainRaw?: number;
+  throttlePotentiometerDeg?: number;
+  closedThrottleLearnRaw?: number;
+  ignitionAdvance?: number;
+  canisterPurgeDuty?: number;
+  o2UpstreamMv?: number;
+  powerSteeringActive?: boolean;
+  acRequest?: boolean;
+  richnessLoopActive?: boolean;
   readAt?: number | null;
   circuit: IacCircuitState;
 }
@@ -134,6 +146,24 @@ export interface IacSample {
   throttleReleased?: boolean;
   acceleratedIdle?: boolean;
   aftersalesCorrectionRpm?: number;
+  injectionMs?: number;
+  enrichmentRaw?: number;
+  richnessOffsetRaw?: number;
+  richnessGainRaw?: number;
+  throttlePotentiometerDeg?: number;
+  closedThrottleLearnRaw?: number;
+  ignitionAdvance?: number;
+  canisterPurgeDuty?: number;
+  o2UpstreamMv?: number;
+  o2DownstreamMv?: number;
+  knockNoiseRaw?: number;
+  knockCorrectionMax?: number;
+  torqueNm?: number;
+  powerSteeringActive?: boolean;
+  acRequest?: boolean;
+  parkNeutral?: boolean;
+  richnessLoopActive?: boolean;
+  doubleRichnessLoopActive?: boolean;
   coolant?: number;
   voltage?: number;
   throttle?: number;
@@ -173,6 +203,17 @@ export interface IacAnalysisStats {
   closeStepsMean?: number;
   voltageMean?: number;
   coolantMean?: number;
+  injectionMsMean?: number;
+  enrichmentRawMean?: number;
+  ignitionAdvanceMean?: number;
+  canisterPurgeDutyMean?: number;
+  canisterPurgeDutyMax?: number;
+  o2UpstreamMeanMv?: number;
+  o2UpstreamMinMv?: number;
+  o2UpstreamMaxMv?: number;
+  acRequestShare?: number;
+  powerSteeringActiveShare?: number;
+  richnessLoopActiveShare?: number;
 }
 
 export interface IacAnalysisResult {

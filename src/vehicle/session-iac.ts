@@ -101,6 +101,24 @@ export class VehicleIac extends VehicleFan {
       "throttle_released",
       "accelerated_idle",
       "aftersales_correction_rpm",
+      "injection_ms",
+      "enrichment_raw",
+      "richness_offset_raw",
+      "richness_gain_raw",
+      "throttle_potentiometer_deg",
+      "closed_throttle_learn_raw",
+      "ignition_advance_deg",
+      "canister_purge_percent",
+      "o2_upstream_mv",
+      "o2_downstream_mv",
+      "power_steering_active",
+      "ac_request",
+      "richness_loop_active",
+      "torque_nm",
+      "knock_noise_raw",
+      "knock_correction_max_deg",
+      "park_neutral",
+      "double_richness_loop_active",
       "coolant_c",
       "voltage_v",
       "throttle",
@@ -124,6 +142,24 @@ export class VehicleIac extends VehicleFan {
         sample.throttleReleased === undefined ? "" : sample.throttleReleased ? 1 : 0,
         sample.acceleratedIdle === undefined ? "" : sample.acceleratedIdle ? 1 : 0,
         sample.aftersalesCorrectionRpm ?? "",
+        sample.injectionMs ?? "",
+        sample.enrichmentRaw ?? "",
+        sample.richnessOffsetRaw ?? "",
+        sample.richnessGainRaw ?? "",
+        sample.throttlePotentiometerDeg ?? "",
+        sample.closedThrottleLearnRaw ?? "",
+        sample.ignitionAdvance ?? "",
+        sample.canisterPurgeDuty ?? "",
+        sample.o2UpstreamMv ?? "",
+        sample.o2DownstreamMv ?? "",
+        sample.powerSteeringActive === undefined ? "" : sample.powerSteeringActive ? 1 : 0,
+        sample.acRequest === undefined ? "" : sample.acRequest ? 1 : 0,
+        sample.richnessLoopActive === undefined ? "" : sample.richnessLoopActive ? 1 : 0,
+        sample.torqueNm ?? "",
+        sample.knockNoiseRaw ?? "",
+        sample.knockCorrectionMax ?? "",
+        sample.parkNeutral === undefined ? "" : sample.parkNeutral ? 1 : 0,
+        sample.doubleRichnessLoopActive === undefined ? "" : sample.doubleRichnessLoopActive ? 1 : 0,
         sample.coolant ?? "",
         sample.voltage ?? "",
         sample.throttle ?? "",
@@ -372,23 +408,38 @@ export class VehicleIac extends VehicleFan {
   private async readIacEngineSnapshot(elm: Elm327Client): Promise<Partial<IacSample> | null> {
     const data = await this.readNativeData(elm, "21 A9", 0xa9, 1800);
     if (!data || data.length < 11) return null;
-    const throttleDeg = data[4] === undefined ? undefined : data[4] * 0.4;
-    // В отличие от измеренного положения, обученное закрытое положение в XML уже задано в градусах без Step.
-    const learnedClosedDeg = data[10];
-    // В native-рамке это градусы потенциометра, а не OBD-проценты. Приводим
-    // к приблизительным процентам относительно обученного закрытого положения,
-    // чтобы не смешивать единицы в общем интерфейсе.
-    const throttle =
-      throttleDeg === undefined
-        ? undefined
-        : round(clamp(((throttleDeg - (learnedClosedDeg ?? 8)) / Math.max(45, 82 - (learnedClosedDeg ?? 8))) * 100, 0, 100), 1);
+    // Положение потенциометра дросселя и обученное значение закрытого
+    // положения в разных источниках/прошивках представлены неодинаково.
+    // Не переводим их в процент OBD гаданием: для холостого хода надёжнее
+    // использовать отдельный заводской бит «педаль отпущена» из 21 A2.
     return {
       rpm: u16(data, 0),
       voltage: data[2] === undefined ? undefined : round(data[2] * 0.032 + 8, 2),
       map: data[3] === undefined ? undefined : round(data[3] * 3.7 + 103, 1),
-      throttle,
+      throttlePotentiometerDeg: data[4] === undefined ? undefined : round(data[4] * 0.4, 1),
       coolant: data[5] === undefined ? undefined : round(data[5] * 0.625 - 40, 1),
+      o2UpstreamMv: data[7] === undefined ? undefined : round(data[7] * 9.76, 1),
+      o2DownstreamMv: data[8] === undefined ? undefined : round(data[8] * 9.76, 1),
       speed: data[9],
+      closedThrottleLearnRaw: data[10],
+      knockNoiseRaw: data[12],
+      knockCorrectionMax: data[13] === undefined ? undefined : round(data[13] * 0.375, 2),
+    };
+  }
+
+  /** Trame 11 / 21 AA: впрыск, коррекция смеси, зажигание и продувка адсорбера. */
+  private async readIacFuelSnapshot(elm: Elm327Client): Promise<Partial<IacSample> | null> {
+    const data = await this.readNativeData(elm, "21 AA", 0xaa, 1800);
+    if (!data || data.length < 10) return null;
+    const injectionRaw = u16(data, 5);
+    return {
+      rpm: u16(data, 0),
+      enrichmentRaw: data[2],
+      richnessOffsetRaw: data[3],
+      richnessGainRaw: data[4],
+      injectionMs: injectionRaw === undefined ? undefined : round(injectionRaw * 0.004, 2),
+      ignitionAdvance: data[7] === undefined ? undefined : round(data[7] * 0.375 - 23.625, 2),
+      canisterPurgeDuty: data[9],
     };
   }
 
@@ -397,9 +448,15 @@ export class VehicleIac extends VehicleFan {
     const data = await this.readNativeData(elm, "21 A2", 0xa2, 1600);
     if (!data || data.length < 3) return null;
     return {
+      powerSteeringActive: bit(data, 3, 4),
       throttleReleased: bit(data, 3, 2),
+      acRequest: bit(data, 4, 0),
       acceleratedIdle: bit(data, 4, 2),
+      parkNeutral: bit(data, 4, 4),
+      richnessLoopActive: bit(data, 5, 0),
       idleActive: bit(data, 5, 1),
+      doubleRichnessLoopActive: bit(data, 5, 2),
+      torqueNm: data[17] === undefined ? undefined : round(data[17] * 2 - 100, 1),
     };
   }
 
@@ -439,6 +496,18 @@ export class VehicleIac extends VehicleFan {
     if (sample.aftersalesCorrectionRpm !== undefined) {
       live.aftersalesCorrectionRpm = sample.aftersalesCorrectionRpm;
     }
+    if (sample.injectionMs !== undefined) live.injectionMs = sample.injectionMs;
+    if (sample.enrichmentRaw !== undefined) live.enrichmentRaw = sample.enrichmentRaw;
+    if (sample.richnessOffsetRaw !== undefined) live.richnessOffsetRaw = sample.richnessOffsetRaw;
+    if (sample.richnessGainRaw !== undefined) live.richnessGainRaw = sample.richnessGainRaw;
+    if (sample.throttlePotentiometerDeg !== undefined) live.throttlePotentiometerDeg = sample.throttlePotentiometerDeg;
+    if (sample.closedThrottleLearnRaw !== undefined) live.closedThrottleLearnRaw = sample.closedThrottleLearnRaw;
+    if (sample.ignitionAdvance !== undefined) live.ignitionAdvance = sample.ignitionAdvance;
+    if (sample.canisterPurgeDuty !== undefined) live.canisterPurgeDuty = sample.canisterPurgeDuty;
+    if (sample.o2UpstreamMv !== undefined) live.o2UpstreamMv = sample.o2UpstreamMv;
+    if (sample.powerSteeringActive !== undefined) live.powerSteeringActive = sample.powerSteeringActive;
+    if (sample.acRequest !== undefined) live.acRequest = sample.acRequest;
+    if (sample.richnessLoopActive !== undefined) live.richnessLoopActive = sample.richnessLoopActive;
 
     if (sample.rpm !== undefined) this.state.live.rpm = round(sample.rpm, 1);
     if (sample.coolant !== undefined) this.state.live.coolant = round(sample.coolant, 1);
@@ -477,6 +546,14 @@ export class VehicleIac extends VehicleFan {
           Object.assign(sample, flags);
         }
       }
+      if (counter % 8 === 4) {
+        const fuel = await this.readIacFuelSnapshot(elm);
+        if (fuel) {
+          const merged: IacSample = { ...sample, ...fuel, time: Date.now() };
+          this.applyIacSample(merged);
+          Object.assign(sample, fuel);
+        }
+      }
       if (counter % 10 === 3) await this.readIacOutputFaults(elm);
     } catch {
       // Фоновый опрос не должен ронять соединение из-за одной неудачной рамки.
@@ -507,6 +584,10 @@ export class VehicleIac extends VehicleFan {
         if (counter % 7 === 0) {
           const flags = await this.readIacFlags(elm);
           if (flags) Object.assign(sample, flags);
+        }
+        if (counter % 9 === 0) {
+          const fuel = await this.readIacFuelSnapshot(elm);
+          if (fuel) Object.assign(sample, fuel);
         }
         if (counter % 15 === 0) await this.readIacOutputFaults(elm);
       } else if (counter % 5 === 0) {

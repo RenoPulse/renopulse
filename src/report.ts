@@ -78,6 +78,14 @@ export function buildDiagnosticReport(state: VehicleState, logs: LogEntry[]): st
          iac.live.acceleratedIdle === undefined ? "ускоренный ХХ —" : iac.live.acceleratedIdle ? "ускоренный ХХ запрошен" : "ускоренный ХХ не запрошен",
        ].join("; ")}</td></tr>
        <tr><th>Сервисная коррекция</th><td>${numberText(iac.live.aftersalesCorrectionRpm, 0)} об/мин</td></tr>
+       <tr><th>Впрыск / зажигание</th><td>${numberText(iac.live.injectionMs, 2)} мс / ${numberText(iac.live.ignitionAdvance, 1)}°</td></tr>
+       <tr><th>Лямбда вверх / коррекция raw</th><td>${iac.live.o2UpstreamMv === undefined ? "—" : `${numberText(iac.live.o2UpstreamMv / 1000, 3)} В`} / ${iac.live.enrichmentRaw ?? "—"}</td></tr>
+       <tr><th>EVAP / кондиционер / руль / регулировка смеси</th><td>${[
+         iac.live.canisterPurgeDuty === undefined ? "EVAP —" : `EVAP ${numberText(iac.live.canisterPurgeDuty, 0)}%`,
+         iac.live.acRequest === undefined ? "A/C —" : iac.live.acRequest ? "A/C запрошен" : "A/C нет",
+         iac.live.powerSteeringActive === undefined ? "руль —" : iac.live.powerSteeringActive ? "нагрузка руля" : "руль без нагрузки",
+         iac.live.richnessLoopActive === undefined ? "смесь —" : iac.live.richnessLoopActive ? "смесь регулируется" : "смесь не регулируется",
+       ].join("; ")}</td></tr>
        <tr><th>Цепь РХХ</th><td>${[
          ["неисправность", iac.live.circuit.present],
          ["обрыв", iac.live.circuit.openCircuit],
@@ -95,6 +103,9 @@ export function buildDiagnosticReport(state: VehicleState, logs: LogEntry[]): st
        <tr><th>Средний RCO</th><td>${numberText(iac.lastAnalysis.stats.dutyMean, 1)}%</td></tr>
        <tr><th>Среднее обучение</th><td>${numberText(iac.lastAnalysis.stats.adaptationMean, 1)}%</td></tr>
        <tr><th>Среднее напряжение / ОЖ</th><td>${numberText(iac.lastAnalysis.stats.voltageMean, 1)} В / ${numberText(iac.lastAnalysis.stats.coolantMean, 0)} °C</td></tr>
+       <tr><th>Впрыск / зажигание</th><td>${numberText(iac.lastAnalysis.stats.injectionMsMean, 2)} мс / ${numberText(iac.lastAnalysis.stats.ignitionAdvanceMean, 1)}°</td></tr>
+       <tr><th>Лямбда средняя / диапазон</th><td>${iac.lastAnalysis.stats.o2UpstreamMeanMv === undefined ? "—" : `${numberText(iac.lastAnalysis.stats.o2UpstreamMeanMv / 1000, 2)} В (${numberText(iac.lastAnalysis.stats.o2UpstreamMinMv, 0)}–${numberText(iac.lastAnalysis.stats.o2UpstreamMaxMv, 0)} мВ)`}</td></tr>
+       <tr><th>EVAP средний/max</th><td>${numberText(iac.lastAnalysis.stats.canisterPurgeDutyMean, 0)}% / ${numberText(iac.lastAnalysis.stats.canisterPurgeDutyMax, 0)}%</td></tr>
        <tr><th>Колебания</th><td>${iac.lastAnalysis.stats.oscillationCount}</td></tr>
        <tr><th>Источник/точки</th><td>${iac.lastAnalysis.source === "native" ? "заводские рамки Renault" : "стандартный OBD"} / ${iac.lastAnalysis.stats.samples}</td></tr>`
     : "";

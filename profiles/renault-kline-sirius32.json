@@ -63,6 +63,6 @@
     "adaptationResetCommand": "11 80",
     "normalDutyMin": 6,
     "normalDutyMax": 22,
-    "nominalIdleRpm": 750
+    "nominalIdleRpm": 800
   }
 }

@@ -22,7 +22,7 @@ export class SimulatedTransport implements Transport {
   private coolant = 88.5;
   private engineRunning = false;
   private rpm = 0;
-  private targetRpm = 750;
+  private targetRpm = 800;
   private iacDuty = 14.5;
   private iacAdaptation = 1.2;
   private iacCorrectionRpm = 0;
@@ -229,15 +229,17 @@ export class SimulatedTransport implements Transport {
         return this.emit(["7B D1"]);
       case "3BD120":
         this.iacCorrectionRpm = Math.max(0, this.iacCorrectionRpm - 16);
-        this.targetRpm = Math.max(700, this.targetRpm - 16);
+        this.targetRpm = Math.max(750, this.targetRpm - 16);
         this.iacDuty = Math.max(5, this.iacDuty - 1.2);
         return this.emit(["7B D1"]);
       case "21AB":
         return this.emit([this.iacFrame12()]);
+      case "21AA":
+        return this.emit([this.iacFrame11()]);
       case "21A9":
         return this.emit([this.iacFrame10()]);
       case "21A2":
-        return this.emit(["61 A2 20 00 40"]);
+        return this.emit(["61 A2 20 00 C0"]);
       case "21A1":
         return this.emit(["61 A1 " + Array(20).fill("00").join(" ")]);
       case "18FF00FF":
@@ -340,6 +342,19 @@ export class SimulatedTransport implements Transport {
       hexByte(targetRaw >> 8), hexByte(targetRaw & 0xff),
       "2E", hexByte(adaptationRaw), hexByte(dutyRaw), hexByte(correctionRaw),
       hexByte(this.iacOpenSteps), hexByte(this.iacCloseSteps),
+    ].join(" ");
+  }
+
+  private iacFrame11(): string {
+    const rpmRaw = Math.round(this.rpm);
+    const injectionRaw = Math.round((this.engineRunning ? 3.35 + Math.max(0, this.iacDuty - 12) * 0.025 : 0) / 0.004);
+    const ignitionRaw = Math.round((8 + 23.625) / 0.375);
+    return [
+      "61 AA",
+      hexByte(rpmRaw >> 8), hexByte(rpmRaw & 0xff),
+      "53", "80", "80",
+      hexByte(injectionRaw >> 8), hexByte(injectionRaw & 0xff),
+      hexByte(ignitionRaw), "00", "00", "00", "00",
     ].join(" ");
   }
 

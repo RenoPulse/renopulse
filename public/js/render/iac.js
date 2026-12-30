@@ -46,6 +46,10 @@ function renderAnalysis(analysis) {
     ["Обороты min/max", `${num(stats.rpmMin, 0)} / ${num(stats.rpmMax, 0)}`],
     ["Напряжение", stats.voltageMean === undefined ? "—" : `${num(stats.voltageMean, 1)} В`],
     ["Температура ОЖ", stats.coolantMean === undefined ? "—" : `${num(stats.coolantMean, 0)} °C`],
+    ["Впрыск", stats.injectionMsMean === undefined ? "—" : `${num(stats.injectionMsMean, 2)} мс`],
+    ["Зажигание", stats.ignitionAdvanceMean === undefined ? "—" : `${num(stats.ignitionAdvanceMean, 1)}°`],
+    ["Лямбда", stats.o2UpstreamMeanMv === undefined ? "—" : `${num(stats.o2UpstreamMeanMv / 1000, 2)} В`],
+    ["EVAP max", stats.canisterPurgeDutyMax === undefined ? "—" : `${num(stats.canisterPurgeDutyMax, 0)}%`],
     ["Колебания", String(stats.oscillationCount ?? 0)],
     ["Точек", `${stats.samples ?? 0} (${analysis.source === "native" ? "native" : "OBD"})`],
   ];
@@ -88,7 +92,7 @@ export function renderIac() {
   }
 
   $("iac-support-note").textContent = configured
-    ? "Sirius/EMS3132: читаются заводские рамки 21 AB/21 A9/21 A2/21 A1. Actuator test ID 83h; точечный сброс обучения RR — 11 80."
+    ? "Sirius/EMS3132: читаются заводские рамки 21 AB/21 AA/21 A9/21 A2/21 A1. Actuator test ID 83h; точечный сброс обучения RR — 11 80."
     : "Для этого профиля нет заводских команд РХХ. Доступен пассивный анализ оборотов по стандартным OBD PID, но без RCO, обучения и actuator test.";
 
   value("iac-target", live.targetRpm === undefined ? "—" : num(live.targetRpm, 0));
@@ -121,6 +125,20 @@ export function renderIac() {
     el.classList.toggle("bad", val === true);
     el.classList.toggle("ok", val === false);
   }
+
+  const context = $("iac-context");
+  const chips = [];
+  if (live.injectionMs !== undefined) chips.push(["впрыск", `${num(live.injectionMs, 2)} мс`]);
+  if (live.o2UpstreamMv !== undefined) chips.push(["лямбда", `${num(live.o2UpstreamMv / 1000, 3)} В`]);
+  if (live.enrichmentRaw !== undefined) chips.push(["корр. смеси", `raw ${num(live.enrichmentRaw, 0)}`]);
+  if (live.ignitionAdvance !== undefined) chips.push(["зажигание", `${num(live.ignitionAdvance, 1)}°`]);
+  if (live.canisterPurgeDuty !== undefined) chips.push(["EVAP", `${num(live.canisterPurgeDuty, 0)}%`]);
+  if (live.richnessLoopActive !== undefined) chips.push(["регулировка смеси", live.richnessLoopActive ? "активна" : "неактивна", !live.richnessLoopActive]);
+  if (live.acRequest !== undefined) chips.push(["кондиционер", live.acRequest ? "запрошен" : "нет", live.acRequest]);
+  if (live.powerSteeringActive !== undefined) chips.push(["нагрузка руля", live.powerSteeringActive ? "да" : "нет", live.powerSteeringActive]);
+  context.innerHTML = chips.length
+    ? chips.map(([name, val, warn]) => `<span class="${warn ? "warn" : ""}">${escapeHtml(name)}: <b>${escapeHtml(val)}</b></span>`).join("")
+    : "";
 
   const opBox = $("iac-operation");
   opBox.hidden = !operation.running && !operation.finishedAt;

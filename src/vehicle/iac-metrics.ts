@@ -26,6 +26,12 @@ function finite(values: (number | undefined)[]): number[] {
   return values.filter((value): value is number => value !== undefined && Number.isFinite(value));
 }
 
+function trueShare(values: (boolean | undefined)[]): number | undefined {
+  const valid = values.filter((value): value is boolean => value !== undefined);
+  if (!valid.length) return undefined;
+  return valid.filter(Boolean).length / valid.length;
+}
+
 function severityRank(severity: IacFinding["severity"]): number {
   return severity === "critical" ? 4 : severity === "warn" ? 3 : severity === "info" ? 2 : 1;
 }
@@ -97,6 +103,11 @@ export function analyzeIacSamples(
   const closeSteps = finite(validSamples.map((sample) => sample.closeSteps));
   const voltage = finite(validSamples.map((sample) => sample.voltage));
   const coolant = finite(validSamples.map((sample) => sample.coolant));
+  const injection = finite(validSamples.map((sample) => sample.injectionMs));
+  const enrichment = finite(validSamples.map((sample) => sample.enrichmentRaw));
+  const ignition = finite(validSamples.map((sample) => sample.ignitionAdvance));
+  const canister = finite(validSamples.map((sample) => sample.canisterPurgeDuty));
+  const o2Upstream = finite(validSamples.map((sample) => sample.o2UpstreamMv));
 
   stats.rpmMean = mean(rpm);
   stats.targetRpmMean = mean(target);
@@ -113,6 +124,17 @@ export function analyzeIacSamples(
   stats.closeStepsMean = mean(closeSteps);
   stats.voltageMean = mean(voltage);
   stats.coolantMean = mean(coolant);
+  stats.injectionMsMean = mean(injection);
+  stats.enrichmentRawMean = mean(enrichment);
+  stats.ignitionAdvanceMean = mean(ignition);
+  stats.canisterPurgeDutyMean = mean(canister);
+  stats.canisterPurgeDutyMax = canister.length ? Math.max(...canister) : undefined;
+  stats.o2UpstreamMeanMv = mean(o2Upstream);
+  stats.o2UpstreamMinMv = o2Upstream.length ? Math.min(...o2Upstream) : undefined;
+  stats.o2UpstreamMaxMv = o2Upstream.length ? Math.max(...o2Upstream) : undefined;
+  stats.acRequestShare = trueShare(validSamples.map((sample) => sample.acRequest));
+  stats.powerSteeringActiveShare = trueShare(validSamples.map((sample) => sample.powerSteeringActive));
+  stats.richnessLoopActiveShare = trueShare(validSamples.map((sample) => sample.richnessLoopActive));
 
   if (deltas.length) {
     stats.within25Share = deltas.filter((value) => Math.abs(value) <= 25).length / deltas.length;
@@ -189,6 +211,81 @@ export function analyzeIacSamples(
       title: "Низкое напряжение бортовой сети",
       text: `Среднее напряжение ${round(stats.voltageMean, 1)} В. ЭБУ может повышать целевые обороты и менять управление РХХ из-за недозаряда, поэтому сначала проверьте АКБ, генератор и массы.`,
     });
+  }
+
+  if ((stats.acRequestShare ?? 0) > 0 || (stats.powerSteeringActiveShare ?? 0) > 0) {
+    findings.push({
+      severity: "info",
+      title: "Во время анализа была дополнительная нагрузка",
+      text: `Запрос кондиционера в ${round((stats.acRequestShare ?? 0) * 100, 0)}% точек, усилитель руля/нагрузка руля в ${round((stats.powerSteeringActiveShare ?? 0) * 100, 0)}% точек. Это может законно повышать целевые обороты и менять работу РХХ — для базовой оценки повторите тест без нагрузки.`,
+    });
+  }
+
+  if (
+    stats.coolantMean !== undefined &&
+    stats.coolantMean >= 75 &&
+    stats.richnessLoopActiveShare !== undefined &&
+    stats.richnessLoopActiveShare < 0.7
+  ) {
+    findings.push({
+      severity: "warn",
+      title: "Регулирование смеси большую часть времени неактивно",
+      text: `Замкнутая регулировка топлива активна только в ${round(stats.richnessLoopActiveShare * 100, 0)}% точек на прогретом двигателе. Если лямбда-регулирование не выходит в closed loop, смесь и холостой ход могут быть нестабильны из-за датчика кислорода, подсоса или неисправности форсунок.`,
+    });
+  }
+
+  if (
+    o2Upstream.length >= 5 &&
+    stats.coolantMean !== undefined &&
+    stats.coolantMean >= 75 &&
+    stats.o2UpstreamMinMv !== undefined &&
+    stats.o2UpstreamMaxMv !== undefined
+  ) {
+    const o2Range = stats.o2UpstreamMaxMv - stats.o2UpstreamMinMv;
+    if (o2Range < 150) {
+      findings.push({
+        severity: "warn",
+        title: "Сигнал верхней лямбды почти не переключается",
+        text: `Диапазон напряжения за анализ всего ${round(o2Range, 0)} мВ (${round(stats.o2UpstreamMinMv, 0)}–${round(stats.o2UpstreamMaxMv, 0)} мВ). На прогретом бензиновом двигателе узкополосная лямбда обычно заметно переключается между бедной и богатой зоной; плоский сигнал бывает при неисправном датчике, сильном подсосе/переобогащении или отключенном регулировании смеси.`,
+      });
+    } else if ((stats.o2UpstreamMeanMv ?? 450) < 300) {
+      findings.push({
+        severity: "info",
+        title: "Средний сигнал лямбды смещён в бедную сторону",
+        text: `Среднее напряжение верхнего датчика ${round(stats.o2UpstreamMeanMv ?? 0, 0)} мВ. Вместе с провалами ХХ это поддерживает версию бедной смеси/подсоса воздуха, но само по себе не является доказательством.`,
+      });
+    } else if ((stats.o2UpstreamMeanMv ?? 450) > 700) {
+      findings.push({
+        severity: "info",
+        title: "Средний сигнал лямбды смещён в богатую сторону",
+        text: `Среднее напряжение верхнего датчика ${round(stats.o2UpstreamMeanMv ?? 0, 0)} мВ. Проверьте давление топлива, форсунки, подсос масла/топливных паров и работу продувки адсорбера.`,
+      });
+    }
+  }
+
+  if (stats.dropCount > 0 && (stats.canisterPurgeDutyMax ?? 0) >= 10) {
+    findings.push({
+      severity: "info",
+      title: "Провалы совпадают с работой продувки адсорбера",
+      text: `Максимальное заполнение клапана продувки EVAP во время записи ${round(stats.canisterPurgeDutyMax ?? 0, 0)}%. Подвисающий клапан адсорбера может давать неучтённый воздух/топливные пары на ХХ — для проверки сравните анализ после временного отключения/заглушки магистрали адсорбера по сервисной методике.`,
+    });
+  }
+
+  if (stats.injectionMsMean !== undefined && stats.coolantMean !== undefined && stats.coolantMean >= 75) {
+    if (stats.injectionMsMean > 4.2) {
+      findings.push({
+        severity: "info",
+        title: "Время впрыска на ХХ повышено",
+        text: `Среднее время впрыска ${round(stats.injectionMsMean, 2)} мс. Это бывает при повышенной потребности в топливе, подсосе воздуха, низком давлении топлива, загруженном двигателе или неверном сигнале температуры/давления; сравните с типовыми 3–4 мс прогретого K7J/K7M без нагрузки.`,
+      });
+    }
+    if ((stats.ignitionAdvanceMean ?? 10) < 2) {
+      findings.push({
+        severity: "info",
+        title: "Угол зажигания на ХХ очень поздний/низкий",
+        text: `Среднее опережение ${round(stats.ignitionAdvanceMean ?? 0, 1)}°. ЭБУ иногда использует зажигание для быстрого регулирования оборотов, но постоянно низкий угол вместе с высоким RCO может указывать на проблему удержания крутящего момента.`,
+      });
+    }
   }
 
   if (stats.within25Share !== undefined) {

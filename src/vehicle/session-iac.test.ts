@@ -44,7 +44,7 @@ test("decodes Sirius/EMS3132 frame 21 AB with DDT byte layout and scaling", asyn
 
 test("decodes Sirius big-endian bit offsets for idle flags and output faults", async () => {
   const { session } = klineSession(ecu, (command) => {
-    if (command === "21 A2") return "61 A2 20 20 40";
+    if (command === "21 A2") return "61 A2 20 20 C0";
     if (command === "21 A1") {
       const data = Array(20).fill("00");
       data[15] = "80"; // byte 18, BitOffset 0: короткое на +АКБ
@@ -62,6 +62,7 @@ test("decodes Sirius big-endian bit offsets for idle flags and output faults", a
     throttleReleased: true,
     acceleratedIdle: true,
     idleActive: true,
+    richnessLoopActive: true,
   });
   expect(await session["readIacOutputFaults"](session["elm"]!)).toBe(true);
   expect(session.state.iac.live.circuit).toMatchObject({
@@ -71,6 +72,25 @@ test("decodes Sirius big-endian bit offsets for idle flags and output faults", a
     present: true,
     memorized: true,
   });
+});
+
+
+test("decodes Sirius frame 21 AA fuel, ignition and EVAP values", async () => {
+  const { session } = klineSession(ecu, (command) => {
+    if (command === "21 AA") return "61 AA 02 EE 53 80 81 03 7F 54 00 12 00 00";
+    return baseHandler(command);
+  });
+
+  const fuel = await session["readIacFuelSnapshot"](session["elm"]!);
+  expect(fuel).toMatchObject({
+    rpm: 750,
+    enrichmentRaw: 0x53,
+    richnessOffsetRaw: 0x80,
+    richnessGainRaw: 0x81,
+    canisterPurgeDuty: 0x12,
+  });
+  expect(fuel!.injectionMs).toBeCloseTo(3.58, 2);
+  expect(fuel!.ignitionAdvance).toBeCloseTo(7.88, 2);
 });
 
 test("IAC adaptation reset uses point command 11 80, not global 11 FF", async () => {
@@ -197,4 +217,38 @@ test("analysis report detects idle drops, high IAC duty and positive adaptation"
   expect(result.findings.some((f) => f.title.includes("провалы"))).toBe(true);
   expect(result.findings.some((f) => f.title.includes("аномально высокое"))).toBe(true);
   expect(result.findings.some((f) => f.title.includes("сторону открытия"))).toBe(true);
+});
+
+test("analysis uses fuel, oxygen, closed-loop and EVAP context", () => {
+  const started = Date.now() - 30_000;
+  const samples: IacSample[] = [];
+  for (let i = 0; i < 80; i++) {
+    samples.push({
+      time: started + i * 250,
+      source: "native",
+      rpm: 745 + (i % 3),
+      targetRpm: 800,
+      deltaRpm: -55 + (i % 3),
+      duty: 18,
+      adaptation: 0,
+      coolant: 87,
+      voltage: 14,
+      injectionMs: 4.55,
+      ignitionAdvance: 1.2,
+      o2UpstreamMv: 450 + (i % 2) * 10,
+      canisterPurgeDuty: i > 40 ? 18 : 0,
+      richnessLoopActive: false,
+      acRequest: i % 10 === 0,
+      powerSteeringActive: false,
+    });
+  }
+  const result = analyzeIacSamples(samples, started, started + 20_000, { nominalIdleRpm: 800 });
+  expect(result.stats.injectionMsMean).toBeCloseTo(4.55, 2);
+  expect(result.stats.o2UpstreamMeanMv).toBeCloseTo(455, 1);
+  expect(result.stats.canisterPurgeDutyMax).toBe(18);
+  expect(result.stats.richnessLoopActiveShare).toBe(0);
+  expect(result.findings.some((f) => f.title.includes("Регулирование смеси"))).toBe(true);
+  expect(result.findings.some((f) => f.title.includes("лямбды почти не переключается"))).toBe(true);
+  expect(result.findings.some((f) => f.title.includes("дополнительная нагрузка"))).toBe(true);
+  expect(result.findings.some((f) => f.title.includes("Время впрыска"))).toBe(true);
 });
