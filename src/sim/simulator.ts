@@ -372,7 +372,7 @@ export class SimulatedTransport implements Transport {
       "61 A9",
       hexByte(rpmRaw >> 8), hexByte(rpmRaw & 0xff),
       hexByte(voltageRaw), "5A", hexByte(throttleRaw), hexByte(coolantRaw), "70",
-      hexByte(o2UpstreamRaw), hexByte(o2DownstreamRaw), "00", "2B", "64", "00", "00",
+      hexByte(o2UpstreamRaw), hexByte(o2DownstreamRaw), "00", "6C", "64", "00", "00",
     ].join(" ");
   }
 

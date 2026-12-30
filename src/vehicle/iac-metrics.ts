@@ -376,8 +376,15 @@ export function analyzeIacSamples(
   const normalDutyMin = options.normalDutyMin ?? 6;
   const normalDutyMax = options.normalDutyMax ?? 22;
   const dutyMean = stats.dutyMean;
+  const coldEngine = stats.coolantMean !== undefined && stats.coolantMean < 75;
   if (dutyMean !== undefined) {
-    if (dutyMean > normalDutyMax + 5) {
+    if (coldEngine && dutyMean > normalDutyMax) {
+      findings.push({
+        severity: "info",
+        title: "Заполнение РХХ повышено на непрогретом двигателе",
+        text: `Среднее RCO ${round(dutyMean, 1)}% выше ориентира ${normalDutyMin}–${normalDutyMax}% для прогретого холостого хода, но средняя температура ОЖ ${round(stats.coolantMean ?? 0, 1)} °C. На холодном двигателе цель ХХ повышена и РХХ закономерно открыт больше — прогрейте двигатель до 80–90 °C и повторите анализ.`,
+      });
+    } else if (dutyMean > normalDutyMax + 5) {
       findings.push({
         severity: "critical",
         title: "Заполнение РХХ аномально высокое",
