@@ -13,7 +13,7 @@ import type {
   IacSample,
 } from "../types";
 import { bytesToHex, clamp, hexByte, normalizeHex, round, sleep } from "../util";
-import { analyzeIacSamples } from "./iac-metrics";
+import { analyzeIacSamples, classifyIacIdleSample } from "./iac-metrics";
 import { VehicleFan } from "./session-fan";
 import { findResponse, nrcText, serviceResponseBytes } from "./session-helpers";
 
@@ -591,6 +591,15 @@ export class VehicleIac extends VehicleFan {
     if (sample.throttle !== undefined) this.state.live.throttle = round(sample.throttle, 1);
     if (sample.speed !== undefined) this.state.live.speed = round(sample.speed, 1);
     if (sample.map !== undefined) this.state.live.map = round(sample.map, 1);
+
+    // Режим холостого хода вычисляем по последним известным значениям разных рамок:
+    // они обновляются с разной частотой, поэтому берём объединённый live-снимок.
+    live.idleMode = classifyIacIdleSample({
+      speed: this.state.live.speed,
+      throttle: this.state.live.throttle,
+      throttleReleased: live.throttleReleased,
+      idleActive: live.idleActive,
+    });
   }
 
   /** Лёгкое обновление РХХ в фоновом цикле опроса, независимо от запущенного анализа. */

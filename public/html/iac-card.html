@@ -4,7 +4,10 @@
       <h2>РХХ / холостой ход</h2>
       <p>Подробный анализ регулятора, actuator test, сервисная коррекция и обучение</p>
     </div>
-    <span class="iac-badge" id="iac-badge">—</span>
+    <div class="iac-head-badges">
+      <span class="iac-mode" id="iac-mode" hidden></span>
+      <span class="iac-badge" id="iac-badge">—</span>
+    </div>
   </div>
 
   <div class="iac-note" id="iac-support-note">
@@ -36,6 +39,62 @@
   </div>
 
   <div class="iac-context" id="iac-context"></div>
+
+  <section class="iac-assistant" id="iac-assistant">
+    <div class="iac-assistant-head">
+      <div>
+        <h3>Помощник диагностики ХХ</h3>
+        <p>Сценарии с подсказками, снимки «до/после», эталонные записи и анализ CSV без автомобиля</p>
+      </div>
+      <span class="iac-health-pill" id="iac-health-pill" hidden>—</span>
+    </div>
+
+    <div class="iac-assistant-grid">
+      <div class="iac-wizard-box">
+        <div class="iac-row iac-wizard-top">
+          <select id="iac-wizard-scenario" title="Сценарий диагностики">
+            <option value="basic">Базовая диагностика</option>
+            <option value="load">Тест реакции на нагрузку</option>
+            <option value="cold">Холодный запуск и прогрев</option>
+            <option value="relearn">Сброс и переобучение РХХ</option>
+          </select>
+          <button class="btn btn-primary" id="btn-iac-wizard-start">Старт</button>
+          <button class="btn" id="btn-iac-wizard-next" hidden>Дальше</button>
+          <button class="btn btn-ghost" id="btn-iac-wizard-reset" hidden>Сбросить</button>
+        </div>
+        <div class="iac-wizard-progress" id="iac-wizard-progress"></div>
+        <div class="iac-wizard-instruction" id="iac-wizard-instruction">
+          Выберите сценарий. Мастер подскажет порядок действий, сам запустит пассивные замеры и сравнит фазы, где это возможно.
+        </div>
+        <div class="iac-wizard-result" id="iac-wizard-result"></div>
+      </div>
+
+      <div class="iac-snapshots-box">
+        <div class="iac-row">
+          <input id="iac-snapshot-label" maxlength="80" placeholder="Название снимка, например: после чистки" />
+          <button class="btn" id="btn-iac-save-snapshot">Сохранить</button>
+          <button class="btn" id="btn-iac-save-baseline">Сделать эталоном</button>
+        </div>
+        <div class="iac-row iac-snapshot-selects">
+          <select id="iac-snapshot-a" title="Первый снимок"></select>
+          <select id="iac-snapshot-b" title="Второй снимок"></select>
+          <button class="btn" id="btn-iac-compare">Сравнить</button>
+        </div>
+        <div class="iac-row iac-snapshot-tools">
+          <button class="btn btn-ghost" id="btn-iac-export-snapshots">Экспорт JSON</button>
+          <label class="btn btn-ghost file-btn">Импорт JSON<input type="file" id="iac-import-snapshots" accept=".json,application/json" hidden /></label>
+          <button class="btn btn-danger-ghost" id="btn-iac-delete-snapshot">Удалить А</button>
+        </div>
+        <div class="iac-row iac-offline-row">
+          <label class="btn file-btn">Анализ CSV<input type="file" id="iac-csv-file" accept=".csv,text/csv" hidden /></label>
+          <span class="iac-offline-hint">Принимает CSV РХХ и обычную CSV-запись параметров</span>
+        </div>
+        <div class="iac-snapshot-status" id="iac-snapshot-status"></div>
+      </div>
+    </div>
+
+    <div class="iac-comparison" id="iac-comparison"></div>
+  </section>
 
   <div class="iac-operation" id="iac-operation" hidden>
     <div class="iac-operation-top">
@@ -142,6 +201,8 @@
           <li><b>Шаги открытия/закрытия</b> — сервисные счётчики шагового клапана из рамки 21 AB. Они полезны для наблюдения реакции, но не являются миллиметрами хода штока.</li>
           <li><b>Впрыск, зажигание, лямбда и EVAP</b> — контекст из рамок 21 AA/21 A9. Они нужны потому, что провалы ХХ часто вызваны не самим РХХ, а смесью, подсосом, зажиганием или продувкой адсорбера.</li>
           <li><b>Регулировка смеси</b> — признак closed loop. Если на прогретом двигателе она неактивна или лямбда почти не переключается, сначала проверяйте датчик кислорода, подсос и топливную часть.</li>
+          <li><b>P/N бит ЭБУ*</b> — заводской бит Park/Neutral, предназначенный для автомобилей с АКПП. На механической коробке датчика передачи нет, поэтому бит может быть зашит в одно состояние и не отражать реальную нейтраль. Режим холостого хода программа определяет не по нему, а по совокупности: скорость ≤ 2 км/ч, педаль отпущена и ЭБУ подтверждает активную регуляцию ХХ.</li>
+          <li><b>Индикатор режима</b> — рядом с бейджем профиля. Статистика анализа, гистограмма и scatter считаются только по точкам настоящего холостого хода; участки движения и нажатой педали исключаются и подписываются в выводах.</li>
         </ul>
       </div>
       <div>

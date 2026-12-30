@@ -136,6 +136,8 @@ export interface IacLiveState {
   parkNeutral?: boolean;
   richnessLoopActive?: boolean;
   doubleRichnessLoopActive?: boolean;
+  /** Текущий режим по классификатору холостого хода: idle/driving/throttle/inactive/unknown. */
+  idleMode?: string;
   readAt?: number | null;
   circuit: IacCircuitState;
 }
@@ -228,6 +230,87 @@ export interface IacAnalysisStats {
   acRequestShare?: number;
   powerSteeringActiveShare?: number;
   richnessLoopActiveShare?: number;
+  /** Сколько точек реально соответствовало режиму холостого хода. */
+  idleValidSamples?: number;
+  idleValidShare?: number;
+  drivingExcludedSamples?: number;
+}
+
+export type IacHypothesisConfidence = "low" | "medium" | "high";
+
+export interface IacHypothesis {
+  key: string;
+  title: string;
+  confidence: IacHypothesisConfidence;
+  summary: string;
+  evidence: string[];
+  recommendations: string[];
+}
+
+export interface IacHealthComponent {
+  key: string;
+  title: string;
+  score: number;
+  weight: number;
+  detail: string;
+}
+
+export interface IacHealthScore {
+  value: number;
+  label: string;
+  components: IacHealthComponent[];
+}
+
+export interface IacDiagnosticEvent {
+  time: number;
+  type: "drop" | "load" | "voltage" | "warmup" | "oscillation" | "note";
+  severity: IacFindingSeverity;
+  title: string;
+  text: string;
+}
+
+export interface IacLoadResponseEvent {
+  time: number;
+  source: "ac" | "power-steering" | "accelerated-idle" | "electrical" | "unknown";
+  baselineRpm?: number;
+  minRpmAfter?: number;
+  rpmDip?: number;
+  recoveryMs?: number;
+  dutyDelta?: number;
+  targetDelta?: number;
+  voltageMin?: number;
+  assessment: "good" | "slow" | "weak" | "unknown";
+}
+
+export interface IacLoadResponseSummary {
+  events: IacLoadResponseEvent[];
+  count: number;
+  averageDipRpm?: number;
+  averageRecoveryMs?: number;
+  weakCount: number;
+  slowCount: number;
+}
+
+export interface IacPowerQuality {
+  lowVoltageShare?: number;
+  voltageDropCount: number;
+  largestVoltageDrop?: number;
+  rpmVoltageCorrelation?: number;
+  assessment: "good" | "suspicious" | "bad" | "unknown";
+  detail: string;
+}
+
+export interface IacWarmupSummary {
+  startCoolant?: number;
+  endCoolant?: number;
+  coolantRise?: number;
+  initialTargetRpm?: number;
+  finalTargetRpm?: number;
+  targetDropRpm?: number;
+  coldInstabilityCount: number;
+  warmInstabilityCount: number;
+  assessment: "normal" | "slow-warmup" | "unstable-cold" | "unstable-warm" | "unknown";
+  detail: string;
 }
 
 export interface IacAnalysisResult {
@@ -239,6 +322,13 @@ export interface IacAnalysisResult {
   invalidReason: string | null;
   stats: IacAnalysisStats;
   findings: IacFinding[];
+  health?: IacHealthScore;
+  hypotheses?: IacHypothesis[];
+  recommendations?: string[];
+  events?: IacDiagnosticEvent[];
+  loadResponse?: IacLoadResponseSummary;
+  powerQuality?: IacPowerQuality;
+  warmup?: IacWarmupSummary;
 }
 
 export interface IacActionResult {

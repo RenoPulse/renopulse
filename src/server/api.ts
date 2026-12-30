@@ -1,12 +1,40 @@
 import { formatError, logFilePath, logToFile, readLogFile } from "../logging";
 import { listSerialPorts } from "../serial/transport";
-import type { EcuProfile, FanSpeed } from "../types";
+import type { EcuProfile, FanSpeed, IacSample } from "../types";
+import { analyzeIacSamples } from "../vehicle/iac-metrics";
 import type { VehicleSession } from "../vehicle/session";
 import { buildDiagnosticReport } from "../report";
 import { detectProfiles, runHardwareTest } from "../hardware-test";
 import { json, readJson } from "./http";
 import type { SerialReservation } from "./types";
 import { VERSION } from "./version";
+
+function sanitizeIacSamples(input: unknown): IacSample[] {
+  if (!Array.isArray(input)) throw new Error("Ожидался массив samples");
+  if (input.length < 2) throw new Error("В файле слишком мало точек для анализа");
+  if (input.length > 20_000) throw new Error("Слишком большой файл: поддерживается до 20 000 точек");
+  const samples: IacSample[] = [];
+  for (const row of input) {
+    if (!row || typeof row !== "object") continue;
+    const record = row as Record<string, unknown>;
+    const time = Number(record.time);
+    if (!Number.isFinite(time) || time <= 0) continue;
+    const sample: IacSample = {
+      time,
+      source: record.source === "native" ? "native" : "obd",
+    };
+    const mutable = sample as unknown as Record<string, number | boolean | string>;
+    for (const [key, value] of Object.entries(record)) {
+      if (key === "time" || key === "source") continue;
+      if (typeof value === "number" && Number.isFinite(value)) mutable[key] = value;
+      else if (typeof value === "boolean") mutable[key] = value;
+    }
+    samples.push(sample);
+  }
+  if (samples.length < 2) throw new Error("Не найдено корректных точек с timestamp");
+  samples.sort((a, b) => a.time - b.time);
+  return samples;
+}
 
 export async function handleApi(
   request: Request,
@@ -167,6 +195,21 @@ export async function handleApi(
         }
         const result = await session.resetAdaptations({ confirm: true });
         return json({ ok: true, result, state: session.state });
+      }
+
+      case "/api/iac/analyze-samples": {
+        const body = await readJson<{ samples?: unknown; profileId?: string }>(request);
+        const samples = sanitizeIacSamples(body.samples);
+        const profile = profiles.find((item) => item.id === body.profileId) ?? profiles.find((item) => item.id === session.state.profileId);
+        const first = samples[0];
+        const last = samples[samples.length - 1];
+        if (!first || !last) throw new Error("Не найдено корректных точек с timestamp");
+        const analysis = analyzeIacSamples(samples, first.time, Math.max(last.time, first.time + 1), {
+          normalDutyMin: profile?.iac?.normalDutyMin,
+          normalDutyMax: profile?.iac?.normalDutyMax,
+          nominalIdleRpm: profile?.iac?.nominalIdleRpm,
+        });
+        return json({ ok: true, analysis, samples: samples.length });
       }
 
       case "/api/iac/analysis/start": {

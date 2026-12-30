@@ -123,6 +123,36 @@ export function buildDiagnosticReport(state: VehicleState, logs: LogEntry[]): st
     ? `<ul>${iac.lastAnalysis.findings.map((finding) => `<li class="${finding.severity === "critical" ? "bad" : finding.severity === "warn" ? "warn" : finding.severity === "ok" ? "ok" : ""}"><b>${escapeHtml(finding.title)}</b> — ${escapeHtml(finding.text)}</li>`).join("")}</ul>`
     : "";
 
+  const analysis = iac?.lastAnalysis;
+  const iacHealth = analysis?.health;
+  const iacHealthRows = iacHealth
+    ? `<tr><th>Индекс здоровья ХХ</th><td class="${iacHealth.value >= 70 ? "ok" : iacHealth.value >= 50 ? "warn" : "bad"}">${iacHealth.value}/100 — ${escapeHtml(iacHealth.label)}</td></tr>
+       ${iacHealth.components.map((component) => `<tr><th>${escapeHtml(component.title)}</th><td>${component.score}/100 — ${escapeHtml(component.detail)}</td></tr>`).join("")}`
+    : "";
+  const iacLoad = analysis?.loadResponse;
+  const iacPower = analysis?.powerQuality;
+  const iacWarmup = analysis?.warmup;
+  const iacAdvancedRows = [
+    iacLoad?.count
+      ? `<tr><th>Реакция на нагрузку</th><td>событий: ${iacLoad.count}; средний провал ${numberText(iacLoad.averageDipRpm, 0)} об/мин; среднее восстановление ${numberText((iacLoad.averageRecoveryMs ?? 0) / 1000, 1)} с; медленных/слабых: ${iacLoad.slowCount}/${iacLoad.weakCount}</td></tr>`
+      : "",
+    iacPower
+      ? `<tr><th>Качество питания</th><td>${escapeHtml(iacPower.detail)}; оценка: ${escapeHtml(iacPower.assessment)}</td></tr>`
+      : "",
+    iacWarmup && iacWarmup.assessment !== "unknown"
+      ? `<tr><th>Прогрев</th><td>${escapeHtml(iacWarmup.detail)} Температура ${numberText(iacWarmup.startCoolant, 0)} → ${numberText(iacWarmup.endCoolant, 0)} °C; цель ${numberText(iacWarmup.initialTargetRpm, 0)} → ${numberText(iacWarmup.finalTargetRpm, 0)} об/мин.</td></tr>`
+      : "",
+  ].filter(Boolean).join("");
+  const iacHypotheses = analysis?.hypotheses?.length
+    ? `<h3>Диагностические гипотезы</h3><table><tr><th>Вероятность</th><th>Гипотеза</th><th>Улики и рекомендации</th></tr>${analysis.hypotheses.map((item) => `<tr><td class="${item.confidence === "high" ? "bad" : item.confidence === "medium" ? "warn" : ""}">${escapeHtml(item.confidence)}</td><td><b>${escapeHtml(item.title)}</b><br>${escapeHtml(item.summary)}</td><td><b>Улики:</b> ${escapeHtml(item.evidence.join("; "))}<br><b>Проверить:</b> ${escapeHtml(item.recommendations.join(" "))}</td></tr>`).join("")}</table>`
+    : "";
+  const iacRecommendations = analysis?.recommendations?.length
+    ? `<h3>Автоматические рекомендации</h3><ol>${analysis.recommendations.map((item) => `<li>${escapeHtml(item)}</li>`).join("")}</ol>`
+    : "";
+  const iacEvents = analysis?.events?.length
+    ? `<h3>События анализа ХХ</h3><table><tr><th>Время</th><th>Событие</th><th>Комментарий</th></tr>${analysis.events.slice(0, 30).map((event) => `<tr><td>${dateTime(event.time)}</td><td class="${event.severity === "critical" ? "bad" : event.severity === "warn" ? "warn" : event.severity === "ok" ? "ok" : ""}">${escapeHtml(event.title)}</td><td>${escapeHtml(event.text)}</td></tr>`).join("")}</table>`
+    : "";
+
   const importantLogs = logs
     .filter((entry) => entry.level !== "tx" && entry.level !== "rx")
     .slice(-120)
@@ -180,7 +210,7 @@ ${state.dtcs.supported === false ? `<p class="bad">ЭБУ отклонил се�
 ${freeze.dtc ? `<p>Freeze frame сохранён для <b class="mono">${escapeHtml(freeze.dtc)}</b> — ${escapeHtml(dtcDescription(freeze.dtc))}; raw <span class="mono">${escapeHtml(freeze.raw ?? "")}</span>, считан ${dateTime(freeze.readAt)}.</p><table><tr><th>Параметр</th><th>Значение</th></tr>${freezeRows || "<tr><td colspan=\"2\" class=\"muted\">нет данных по стандартным PID</td></tr>"}</table>` : `<p class="muted">Freeze frame не сохранён или не поддерживается ЭБУ. Последняя проверка: ${dateTime(freeze.readAt)}.</p>`}
 
 <h2>РХХ / регулятор холостого хода</h2>
-${iac ? `<div class="grid"><section><h3>Текущее состояние</h3><table>${iacLiveRows}</table></section><section><h3>Последний анализ</h3>${iacAnalysisRows ? `<table>${iacAnalysisRows}</table>` : `<p class="muted">Полный анализ ещё не выполнялся.</p>`}${iac?.lastAction ? `<p><b>${escapeHtml(iac.lastAction.message)}</b> — ${dateTime(iac.lastAction.finishedAt)}</p>${iac.lastAction.details.length ? `<ul>${iac.lastAction.details.map((detail) => `<li>${escapeHtml(detail)}</li>`).join("")}</ul>` : ""}` : ""}</section></div>${iacFindings}` : `<p class="muted">Модуль РХХ не активен.</p>`}
+${iac ? `<div class="grid"><section><h3>Текущее состояние</h3><table>${iacLiveRows}</table></section><section><h3>Последний анализ</h3>${iacAnalysisRows || iacHealthRows || iacAdvancedRows ? `<table>${iacHealthRows}${iacAnalysisRows}${iacAdvancedRows}</table>` : `<p class="muted">Полный анализ ещё не выполнялся.</p>`}${iac?.lastAction ? `<p><b>${escapeHtml(iac.lastAction.message)}</b> — ${dateTime(iac.lastAction.finishedAt)}</p>${iac.lastAction.details.length ? `<ul>${iac.lastAction.details.map((detail) => `<li>${escapeHtml(detail)}</li>`).join("")}</ul>` : ""}` : ""}</section></div>${iacFindings}${iacHypotheses}${iacRecommendations}${iacEvents}` : `<p class="muted">Модуль РХХ не активен.</p>`}
 
 <h2>Readiness monitors</h2>
 <table><tr><th>Монитор</th><th>Статус</th></tr>${readinessRows}</table>
