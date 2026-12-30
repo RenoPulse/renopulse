@@ -530,6 +530,7 @@ export class VehicleIac extends VehicleFan {
     const live = this.state.iac.live;
     live.source = sample.source;
     live.readAt = sample.time;
+    if (sample.rpm !== undefined) live.rpm = round(sample.rpm, 1);
     if (sample.targetRpm !== undefined) live.targetRpm = round(sample.targetRpm, 1);
     if (sample.deltaRpm !== undefined) live.deltaRpm = round(sample.deltaRpm, 1);
     if (sample.duty !== undefined) live.duty = round(sample.duty, 2);

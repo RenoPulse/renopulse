@@ -119,6 +119,8 @@ export function renderIac() {
     : "Для этого профиля нет заводских команд РХХ. Доступен пассивный анализ оборотов по стандартным OBD PID, но без RCO, обучения и actuator test.";
 
   value("iac-target", live.targetRpm === undefined ? "—" : num(live.targetRpm, 0));
+  const currentRpm = live.rpm ?? app.state.live?.rpm;
+  value("iac-rpm", currentRpm === undefined ? "—" : num(currentRpm, 0));
   const delta = live.deltaRpm;
   value("iac-delta", delta === undefined ? "—" : `${delta > 0 ? "+" : ""}${num(delta, 0)}`,
     delta === undefined ? "" : Math.abs(delta) <= 25 ? "good" : Math.abs(delta) <= 60 ? "warn" : "bad");
