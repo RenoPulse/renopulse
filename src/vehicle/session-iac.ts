@@ -90,6 +90,10 @@ export class VehicleIac extends VehicleFan {
   protected iacSamples: IacSample[] = [];
   private iacNativePollCounter = 0;
 
+  iacSamplesJson(): { total: number; samples: IacSample[] } {
+    return { total: this.iacSamples.length, samples: [...this.iacSamples] };
+  }
+
   iacCsv(): string {
     if (!this.iacSamples.length) return "";
     const header = [

@@ -134,6 +134,7 @@ export {
 } from "./render/diagnostics.js";
 export { renderFan } from "./render/fan.js";
 export { renderIac } from "./render/iac.js";
+export { drawIacCharts, maybeFetchIacSamples } from "./render/iac-charts.js";
 export {
   renderHardwareButton,
   renderHardwareTest,

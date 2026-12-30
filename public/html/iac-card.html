@@ -93,6 +93,40 @@
     <div class="iac-result-empty">Анализ ещё не выполнялся. Для жалобы на провалы запустите «Полный анализ РХХ» на прогретом работающем двигателе.</div>
   </div>
 
+  <details class="iac-charts" id="iac-charts" open>
+    <summary>Графики анализа РХХ <span class="iac-charts-hint">обновляются вживую во время записи</span></summary>
+    <div class="iac-charts-empty" id="iac-charts-empty">
+      Графики появятся после запуска «Полного анализа РХХ» или теста реакции: данные записываются каждую секунду и рисуются прямо во время измерения.
+    </div>
+    <div class="iac-chart-block">
+      <h4>Обороты vs цель, сервисная коррекция и события</h4>
+      <canvas id="iac-chart-rpm"></canvas>
+      <p class="iac-chart-note">Ступенька розовой линии коррекции во время теста реакции — это входное воздействие; задержка и величина ответа синей линии оборотов показывают «живость» клапана.</p>
+    </div>
+    <div class="iac-chart-block">
+      <h4>Ошибка оборотов (факт − цель)</h4>
+      <canvas id="iac-chart-error"></canvas>
+    </div>
+    <div class="iac-chart-block">
+      <h4>Регулятор: заполнение RCO, обучение, шаги</h4>
+      <canvas id="iac-chart-duty"></canvas>
+    </div>
+    <div class="iac-chart-block">
+      <h4>Контекст смеси и нагрузок: лямбда, впрыск, зажигание, EVAP, напряжение</h4>
+      <canvas id="iac-chart-context"></canvas>
+    </div>
+    <div class="iac-charts-grid">
+      <div class="iac-chart-block">
+        <h4>Распределение ошибки оборотов</h4>
+        <canvas id="iac-chart-hist"></canvas>
+      </div>
+      <div class="iac-chart-block">
+        <h4>Зависимость ошибки от заполнения РХХ</h4>
+        <canvas id="iac-chart-scatter"></canvas>
+      </div>
+    </div>
+  </details>
+
   <details class="iac-help">
     <summary>Что означают параметры и как правильно адаптировать РХХ</summary>
     <div class="iac-help-grid">

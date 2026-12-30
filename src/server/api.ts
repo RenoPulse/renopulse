@@ -49,6 +49,8 @@ export async function handleApi(
             },
           });
         }
+        case "/api/iac/samples.json":
+          return json({ ok: true, ...session.iacSamplesJson() });
         case "/api/iac/samples.csv": {
           const csv = session.iacCsv();
           if (!csv) return json({ ok: false, error: "CSV РХХ пока пуст — выполните анализ или тест" }, 404);

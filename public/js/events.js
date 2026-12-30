@@ -28,6 +28,7 @@ import { $ } from "./dom.js";
 import { saveSelection } from "./profile-utils.js";
 import {
   drawChart,
+  drawIacCharts,
   loadPorts,
   renderAdaptationReset,
   renderFan,
@@ -129,5 +130,9 @@ export function bindEvents() {
     if (!$("iac-modal").hidden) closeIacModal();
   });
 
-  window.addEventListener("resize", drawChart);
+  window.addEventListener("resize", () => {
+    drawChart();
+    drawIacCharts();
+  });
+  $("iac-charts")?.addEventListener("toggle", drawIacCharts);
 }

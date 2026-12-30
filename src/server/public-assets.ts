@@ -54,6 +54,7 @@ import asset52 from "../../public/js/websocket.js" with { type: "text" };
 import asset53 from "../../public/css/iac.css" with { type: "text" };
 import asset54 from "../../public/js/actions/iac.js" with { type: "text" };
 import asset55 from "../../public/js/render/iac.js" with { type: "text" };
+import asset56 from "../../public/js/render/iac-charts.js" with { type: "text" };
 
 export const PUBLIC_ASSETS: Record<string, { body: string; type: string }> = {
   "/index.html": { body: INDEX_HTML, type: "text/html; charset=utf-8" },
@@ -112,5 +113,6 @@ export const PUBLIC_ASSETS: Record<string, { body: string; type: string }> = {
   "/css/iac.css": { body: asset53 as unknown as string, type: "text/css; charset=utf-8" },
   "/js/actions/iac.js": { body: asset54 as unknown as string, type: "text/javascript; charset=utf-8" },
   "/js/render/iac.js": { body: asset55 as unknown as string, type: "text/javascript; charset=utf-8" },
+  "/js/render/iac-charts.js": { body: asset56 as unknown as string, type: "text/javascript; charset=utf-8" },
   "/": { body: INDEX_HTML, type: "text/html; charset=utf-8" },
 };

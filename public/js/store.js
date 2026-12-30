@@ -19,4 +19,9 @@ export const app = {
   profileDetectResult: null,
   chartSamples: [],
   lastChartSampleAt: 0,
+  iacSamples: [],
+  iacSamplesLoading: false,
+  iacSamplesFetchAt: 0,
+  iacSamplesFetchedOnce: false,
+  iacSamplesLastOpFinishedAt: null,
 };

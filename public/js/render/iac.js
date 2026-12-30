@@ -1,4 +1,5 @@
 import { $, escapeHtml, num } from "../dom.js";
+import { drawIacCharts, maybeFetchIacSamples } from "./iac-charts.js";
 import { currentProfile } from "../profile-utils.js";
 import { app } from "../store.js";
 
@@ -192,4 +193,6 @@ export function renderIac() {
   } else {
     result.innerHTML = `<div class="iac-result-empty">Анализ ещё не выполнялся. Для жалобы на провалы запустите «Полный анализ РХХ» на прогретом работающем двигателе. ${live.readAt ? `Последние live-данные: ${timeAgo(live.readAt)}.` : ""}</div>`;
   }
+
+  maybeFetchIacSamples();
 }
