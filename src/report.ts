@@ -179,7 +179,7 @@ ${state.dtcs.supported === false ? `<p class="bad">ЭБУ отклонил се�
 ${freeze.dtc ? `<p>Freeze frame сохранён для <b class="mono">${escapeHtml(freeze.dtc)}</b> — ${escapeHtml(dtcDescription(freeze.dtc))}; raw <span class="mono">${escapeHtml(freeze.raw ?? "")}</span>, считан ${dateTime(freeze.readAt)}.</p><table><tr><th>Параметр</th><th>Значение</th></tr>${freezeRows || "<tr><td colspan=\"2\" class=\"muted\">нет данных по стандартным PID</td></tr>"}</table>` : `<p class="muted">Freeze frame не сохранён или не поддерживается ЭБУ. Последняя проверка: ${dateTime(freeze.readAt)}.</p>`}
 
 <h2>РХХ / регулятор холостого хода</h2>
-${iac ? `<div class="grid"><section><h3>Текущее состояние</h3><table>${iacLiveRows}</table></section><section><h3>Последний анализ</h3>${iacAnalysisRows ? `<table>${iacAnalysisRows}</table>` : `<p class="muted">Полный анализ ещё не выполнялся.</p>`}${iac?.lastAction ? `<p><b>${escapeHtml(iac.lastAction.message)}</b> — ${dateTime(iac.lastAction.finishedAt)}</p>` : ""}</section></div>${iacFindings}` : `<p class="muted">Модуль РХХ не активен.</p>`}
+${iac ? `<div class="grid"><section><h3>Текущее состояние</h3><table>${iacLiveRows}</table></section><section><h3>Последний анализ</h3>${iacAnalysisRows ? `<table>${iacAnalysisRows}</table>` : `<p class="muted">Полный анализ ещё не выполнялся.</p>`}${iac?.lastAction ? `<p><b>${escapeHtml(iac.lastAction.message)}</b> — ${dateTime(iac.lastAction.finishedAt)}</p>${iac.lastAction.details.length ? `<ul>${iac.lastAction.details.map((detail) => `<li>${escapeHtml(detail)}</li>`).join("")}</ul>` : ""}` : ""}</section></div>${iacFindings}` : `<p class="muted">Модуль РХХ не активен.</p>`}
 
 <h2>Readiness monitors</h2>
 <table><tr><th>Монитор</th><th>Статус</th></tr>${readinessRows}</table>

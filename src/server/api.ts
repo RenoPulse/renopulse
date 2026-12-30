@@ -180,6 +180,13 @@ export async function handleApi(
         return json({ ok: true, state: session.state });
       }
 
+      case "/api/iac/removal-prep/start": {
+        const body = await readJson<{ confirm?: boolean }>(request);
+        if (body.confirm !== true) throw new Error("Требуется явное подтверждение подготовки РХХ к снятию");
+        session.startIacRemovalPrep({ confirm: true });
+        return json({ ok: true, state: session.state });
+      }
+
       case "/api/iac/target-test/start": {
         const body = await readJson<{ steps?: number; confirm?: boolean }>(request);
         if (body.confirm !== true) throw new Error("Требуется явное подтверждение активного теста РХХ");

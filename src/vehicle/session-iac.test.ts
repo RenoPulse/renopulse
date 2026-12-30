@@ -149,6 +149,30 @@ test("output test uses documented Sirius Output Control start/status/stop sequen
 });
 
 
+test("removal preparation performs a short output test and returns safe removal instructions", async () => {
+  const { session, commands } = klineSession(ecu, (command) => {
+    if (command === "30 83 00 02") return "70 83 01";
+    if (command === "30 83 01 00") return "70 83 02";
+    if (command === "30 83 11 00") return "70 83 11";
+    return baseHandler(command);
+  });
+
+  expect(() => session.startIacRemovalPrep({})).toThrow("подтверждения");
+  session.startIacRemovalPrep({ confirm: true });
+  await waitIac(session);
+
+  expect(session.state.iac.operation.phase).toBe("Готово");
+  expect(session.state.iac.lastAction?.kind).toBe("removal-prep");
+  expect(commands).toContain("30 83 00 02");
+  expect(commands).toContain("30 83 11 00");
+  expect(commands.indexOf("30 83 00 02")).toBeLessThan(commands.indexOf("30 83 11 00"));
+  expect(session.state.iac.lastAction?.message).toContain("Конечное положение штока");
+  const details = (session.state.iac.lastAction?.details ?? []).join("\n");
+  expect(details).toContain("Не тяните и не вдавливайте шток");
+  expect(details).toContain("извлекайте клапан целиком за корпус");
+  expect(details).toContain("сброс обучения 11 80");
+});
+
 test("output test refuses to actuate when engine rpm cannot be verified", async () => {
   const { session, commands } = klineSession(ecu, (command) => {
     if (command === "3E") return "7E";

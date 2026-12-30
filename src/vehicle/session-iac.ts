@@ -195,6 +195,29 @@ export class VehicleIac extends VehicleFan {
     );
   }
 
+  startIacRemovalPrep(options: { confirm?: boolean }): void {
+    if (options.confirm !== true) throw new Error("Подготовка РХХ к снятию требует явного подтверждения пользователя");
+    const config = this.requireIacConfig();
+    const outputId = normalizeHex(config.outputId ?? "");
+    if (!outputId) throw new Error("В профиле не задан ID Output Control для РХХ");
+    this.assertIacOperationAllowed();
+    const cycles = 2;
+    this.launchIacOperation("removal-prep", `30 ${outputId} 00 ${hexByte(cycles)}`, async (control) => {
+      const outcome = await this.runIacOutputTest(outputId, cycles, control);
+      return {
+        message: "Подготовка к снятию завершена: клапан проверен коротким actuator test и остановлен. Конечное положение штока заводским протоколом не задаётся.",
+        details: [
+          ...(outcome.details ?? []),
+          "Дальше выключите зажигание и подождите около 10 секунд, затем отсоедините разъём РХХ.",
+          "Открутите крепёж или снимите фиксатор и извлекайте клапан целиком за корпус, слегка покачивая его.",
+          "Не тяните и не вдавливайте шток рукой: внутри шагового мотора есть винтовая механика, которую легко повредить или рассинхронизировать.",
+          "Если клапан прикипел от нагара, увлажните посадочное место очистителем карбюратора и аккуратно проворачивайте корпус; не используйте шток как ручку.",
+          "После чистки или замены установите клапан с исправным уплотнением, подключите разъём и выполните сброс обучения 11 80 с последующим переобучением на прогретом двигателе.",
+        ],
+      };
+    });
+  }
+
   startIacTargetTest(options: { steps?: number; confirm?: boolean }): void {
     if (options.confirm !== true) throw new Error("Активный тест РХХ требует явного подтверждения пользователя");
     const config = this.requireIacConfig();

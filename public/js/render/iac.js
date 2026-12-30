@@ -157,6 +157,7 @@ export function renderIac() {
   const names = {
     analysis: "Пассивный анализ РХХ",
     "output-test": "Actuator test РХХ",
+    "removal-prep": "Подготовка РХХ к снятию",
     "target-test": "Активный тест реакции РХХ",
     "target-step": "Сервисная коррекция ХХ",
     "adaptation-reset": "Сброс обучения РХХ",
@@ -174,6 +175,7 @@ export function renderIac() {
   const blocked = !app.state.connected || busy || Boolean(app.state.fan?.speed) || Boolean(app.state.scanning) || Boolean(app.state.adaptationReset?.inProgress);
   $("btn-iac-analysis").disabled = blocked;
   $("btn-iac-output-test").disabled = blocked || !configured;
+  $("btn-iac-removal-prep").disabled = blocked || !configured;
   $("btn-iac-target-test").disabled = blocked || !configured;
   $("btn-iac-increase").disabled = blocked || !configured;
   $("btn-iac-decrease").disabled = blocked || !configured;
