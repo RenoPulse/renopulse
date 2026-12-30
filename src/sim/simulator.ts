@@ -239,7 +239,7 @@ export class SimulatedTransport implements Transport {
       case "21A9":
         return this.emit([this.iacFrame10()]);
       case "21A2":
-        return this.emit(["61 A2 20 00 C0"]);
+        return this.emit(["61 A2 A0 00 C0"]);
       case "21A1":
         return this.emit(["61 A1 " + Array(20).fill("00").join(" ")]);
       case "18FF00FF":
@@ -349,12 +349,15 @@ export class SimulatedTransport implements Transport {
     const rpmRaw = Math.round(this.rpm);
     const injectionRaw = Math.round((this.engineRunning ? 3.35 + Math.max(0, this.iacDuty - 12) * 0.025 : 0) / 0.004);
     const ignitionRaw = Math.round((8 + 23.625) / 0.375);
+    const purgeWave = Math.sin(Date.now() / 2600);
+    const canisterRaw = this.engineRunning && this.coolant > 80 && purgeWave > 0.25 ? Math.round(8 + purgeWave * 10) : 0;
+    const consumptionCentiLph = this.engineRunning ? Math.round(82 + Math.max(0, this.iacDuty - 12) * 1.4) : 0;
     return [
       "61 AA",
       hexByte(rpmRaw >> 8), hexByte(rpmRaw & 0xff),
       "53", "80", "80",
       hexByte(injectionRaw >> 8), hexByte(injectionRaw & 0xff),
-      hexByte(ignitionRaw), "00", "00", "00", "00",
+      hexByte(ignitionRaw), "00", hexByte(canisterRaw), hexByte(consumptionCentiLph >> 8), hexByte(consumptionCentiLph & 0xff),
     ].join(" ");
   }
 
@@ -362,11 +365,14 @@ export class SimulatedTransport implements Transport {
     const rpmRaw = Math.round(this.rpm);
     const voltageRaw = Math.round((this.voltage - 8) / 0.032) & 0xff;
     const coolantRaw = Math.round((this.coolant + 40) / 0.625) & 0xff;
+    const throttleRaw = 108 + Math.round(Math.sin(Date.now() / 1800) * 1.2);
+    const o2UpstreamRaw = this.engineRunning ? Math.round(45 + Math.sin(Date.now() / 700) * 34) : 45;
+    const o2DownstreamRaw = this.engineRunning ? Math.round(45 + Math.sin(Date.now() / 2400) * 4) : 45;
     return [
       "61 A9",
       hexByte(rpmRaw >> 8), hexByte(rpmRaw & 0xff),
-      hexByte(voltageRaw), "5A", "14", hexByte(coolantRaw), "70",
-      "32", "30", "00", "08", "64", "00", "00",
+      hexByte(voltageRaw), "5A", hexByte(throttleRaw), hexByte(coolantRaw), "70",
+      hexByte(o2UpstreamRaw), hexByte(o2DownstreamRaw), "00", "2B", "64", "00", "00",
     ].join(" ");
   }
 

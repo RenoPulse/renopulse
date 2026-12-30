@@ -104,6 +104,7 @@ export function analyzeIacSamples(
   const voltage = finite(validSamples.map((sample) => sample.voltage));
   const coolant = finite(validSamples.map((sample) => sample.coolant));
   const injection = finite(validSamples.map((sample) => sample.injectionMs));
+  const fuelConsumption = finite(validSamples.map((sample) => sample.fuelConsumptionLph));
   const enrichment = finite(validSamples.map((sample) => sample.enrichmentRaw));
   const ignition = finite(validSamples.map((sample) => sample.ignitionAdvance));
   const canister = finite(validSamples.map((sample) => sample.canisterPurgeDuty));
@@ -125,6 +126,8 @@ export function analyzeIacSamples(
   stats.voltageMean = mean(voltage);
   stats.coolantMean = mean(coolant);
   stats.injectionMsMean = mean(injection);
+  stats.fuelConsumptionLphMean = mean(fuelConsumption);
+  stats.fuelConsumptionLphMax = fuelConsumption.length ? Math.max(...fuelConsumption) : undefined;
   stats.enrichmentRawMean = mean(enrichment);
   stats.ignitionAdvanceMean = mean(ignition);
   stats.canisterPurgeDutyMean = mean(canister);
@@ -132,6 +135,15 @@ export function analyzeIacSamples(
   stats.o2UpstreamMeanMv = mean(o2Upstream);
   stats.o2UpstreamMinMv = o2Upstream.length ? Math.min(...o2Upstream) : undefined;
   stats.o2UpstreamMaxMv = o2Upstream.length ? Math.max(...o2Upstream) : undefined;
+  let o2Side: -1 | 0 | 1 = 0;
+  let o2Switches = 0;
+  for (const sample of validSamples) {
+    if (sample.o2UpstreamMv === undefined) continue;
+    const nextSide: -1 | 0 | 1 = sample.o2UpstreamMv < 350 ? -1 : sample.o2UpstreamMv > 550 ? 1 : o2Side;
+    if (o2Side !== 0 && nextSide !== 0 && nextSide !== o2Side) o2Switches++;
+    if (nextSide !== 0) o2Side = nextSide;
+  }
+  if (o2Upstream.length) stats.o2UpstreamSwitchCount = o2Switches;
   stats.acRequestShare = trueShare(validSamples.map((sample) => sample.acRequest));
   stats.powerSteeringActiveShare = trueShare(validSamples.map((sample) => sample.powerSteeringActive));
   stats.richnessLoopActiveShare = trueShare(validSamples.map((sample) => sample.richnessLoopActive));
@@ -266,8 +278,8 @@ export function analyzeIacSamples(
   if (stats.dropCount > 0 && (stats.canisterPurgeDutyMax ?? 0) >= 10) {
     findings.push({
       severity: "info",
-      title: "Провалы совпадают с работой продувки адсорбера",
-      text: `Максимальное заполнение клапана продувки EVAP во время записи ${round(stats.canisterPurgeDutyMax ?? 0, 0)}%. Подвисающий клапан адсорбера может давать неучтённый воздух/топливные пары на ХХ — для проверки сравните анализ после временного отключения/заглушки магистрали адсорбера по сервисной методике.`,
+      title: "Провалы записаны на фоне активной продувки адсорбера",
+      text: `Максимальное заполнение клапана продувки EVAP во время записи ${round(stats.canisterPurgeDutyMax ?? 0, 0)}%. Это не доказывает причинно-следственную связь, но подвисающий клапан адсорбера может давать неучтённый воздух/топливные пары на ХХ — для проверки сравните анализ после временного отключения/заглушки магистрали адсорбера по сервисной методике.`,
     });
   }
 

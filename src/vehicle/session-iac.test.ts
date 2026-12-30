@@ -44,7 +44,7 @@ test("decodes Sirius/EMS3132 frame 21 AB with DDT byte layout and scaling", asyn
 
 test("decodes Sirius big-endian bit offsets for idle flags and output faults", async () => {
   const { session } = klineSession(ecu, (command) => {
-    if (command === "21 A2") return "61 A2 20 20 C0";
+    if (command === "21 A2") return "61 A2 A0 20 C0";
     if (command === "21 A1") {
       const data = Array(20).fill("00");
       data[15] = "80"; // byte 18, BitOffset 0: короткое на +АКБ
@@ -59,6 +59,7 @@ test("decodes Sirius big-endian bit offsets for idle flags and output faults", a
 
   const flags = await session["readIacFlags"](session["elm"]!);
   expect(flags).toMatchObject({
+    afterIgnition: true,
     throttleReleased: true,
     acceleratedIdle: true,
     idleActive: true,
@@ -77,7 +78,7 @@ test("decodes Sirius big-endian bit offsets for idle flags and output faults", a
 
 test("decodes Sirius frame 21 AA fuel, ignition and EVAP values", async () => {
   const { session } = klineSession(ecu, (command) => {
-    if (command === "21 AA") return "61 AA 02 EE 53 80 81 03 7F 54 00 12 00 00";
+    if (command === "21 AA") return "61 AA 02 EE 53 80 81 03 7F 54 00 12 00 55";
     return baseHandler(command);
   });
 
@@ -91,6 +92,25 @@ test("decodes Sirius frame 21 AA fuel, ignition and EVAP values", async () => {
   });
   expect(fuel!.injectionMs).toBeCloseTo(3.58, 2);
   expect(fuel!.ignitionAdvance).toBeCloseTo(7.88, 2);
+  expect(fuel!.fuelConsumptionLph).toBeCloseTo(0.85, 2);
+});
+
+test("decodes Sirius frame 21 A9 throttle learning, oxygen and consumption context", async () => {
+  const { session } = klineSession(ecu, (command) => {
+    if (command === "21 A9") return "61 A9 02 EE C0 5A 6C 81 70 32 30 00 2B 64 00 00";
+    return baseHandler(command);
+  });
+
+  const engine = await session["readIacEngineSnapshot"](session["elm"]!);
+  expect(engine).toMatchObject({
+    rpm: 750,
+    closedThrottleLearnDeg: 43,
+    speed: 0,
+  });
+  expect(engine!.throttlePotentiometerDeg).toBeCloseTo(43.2, 1);
+  expect(engine!.throttle).toBeCloseTo(0.5, 1);
+  expect(engine!.o2UpstreamMv).toBeCloseTo(488, 1);
+  expect(engine!.voltage).toBeCloseTo(14.14, 2);
 });
 
 test("IAC adaptation reset uses point command 11 80, not global 11 FF", async () => {
@@ -247,6 +267,7 @@ test("analysis uses fuel, oxygen, closed-loop and EVAP context", () => {
   expect(result.stats.o2UpstreamMeanMv).toBeCloseTo(455, 1);
   expect(result.stats.canisterPurgeDutyMax).toBe(18);
   expect(result.stats.richnessLoopActiveShare).toBe(0);
+  expect(result.stats.o2UpstreamSwitchCount).toBe(0);
   expect(result.findings.some((f) => f.title.includes("Регулирование смеси"))).toBe(true);
   expect(result.findings.some((f) => f.title.includes("лямбды почти не переключается"))).toBe(true);
   expect(result.findings.some((f) => f.title.includes("дополнительная нагрузка"))).toBe(true);

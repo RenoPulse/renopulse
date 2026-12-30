@@ -49,7 +49,11 @@ function renderAnalysis(analysis) {
     ["Впрыск", stats.injectionMsMean === undefined ? "—" : `${num(stats.injectionMsMean, 2)} мс`],
     ["Зажигание", stats.ignitionAdvanceMean === undefined ? "—" : `${num(stats.ignitionAdvanceMean, 1)}°`],
     ["Лямбда", stats.o2UpstreamMeanMv === undefined ? "—" : `${num(stats.o2UpstreamMeanMv / 1000, 2)} В`],
-    ["EVAP max", stats.canisterPurgeDutyMax === undefined ? "—" : `${num(stats.canisterPurgeDutyMax, 0)}%`],
+    ["Переключения лямбды", stats.o2UpstreamSwitchCount === undefined ? "—" : String(stats.o2UpstreamSwitchCount)],
+    ["Closed loop", stats.richnessLoopActiveShare === undefined ? "—" : pct(stats.richnessLoopActiveShare)],
+    ["Расход", stats.fuelConsumptionLphMean === undefined ? "—" : `${num(stats.fuelConsumptionLphMean, 2)} л/ч`],
+    ["EVAP средний/max", stats.canisterPurgeDutyMean === undefined ? "—" : `${num(stats.canisterPurgeDutyMean, 0)} / ${num(stats.canisterPurgeDutyMax, 0)}%`],
+    ["A/C / руль", stats.acRequestShare === undefined && stats.powerSteeringActiveShare === undefined ? "—" : `${pct(stats.acRequestShare)} / ${pct(stats.powerSteeringActiveShare)}`],
     ["Колебания", String(stats.oscillationCount ?? 0)],
     ["Точек", `${stats.samples ?? 0} (${analysis.source === "native" ? "native" : "OBD"})`],
   ];
@@ -131,11 +135,19 @@ export function renderIac() {
   if (live.injectionMs !== undefined) chips.push(["впрыск", `${num(live.injectionMs, 2)} мс`]);
   if (live.o2UpstreamMv !== undefined) chips.push(["лямбда", `${num(live.o2UpstreamMv / 1000, 3)} В`]);
   if (live.enrichmentRaw !== undefined) chips.push(["корр. смеси", `raw ${num(live.enrichmentRaw, 0)}`]);
+  if (live.richnessOffsetRaw !== undefined || live.richnessGainRaw !== undefined) chips.push(["адаптация смеси", `${live.richnessOffsetRaw ?? "—"}/${live.richnessGainRaw ?? "—"}`]);
+  if (live.throttlePotentiometerDeg !== undefined) chips.push(["потенц. дросселя", `${num(live.throttlePotentiometerDeg, 1)}°`]);
+  if (live.closedThrottleLearnDeg !== undefined) chips.push(["обуч. закрытого", `${num(live.closedThrottleLearnDeg, 0)}°`]);
   if (live.ignitionAdvance !== undefined) chips.push(["зажигание", `${num(live.ignitionAdvance, 1)}°`]);
   if (live.canisterPurgeDuty !== undefined) chips.push(["EVAP", `${num(live.canisterPurgeDuty, 0)}%`]);
+  if (live.fuelConsumptionLph !== undefined) chips.push(["расход", `${num(live.fuelConsumptionLph, 2)} л/ч`]);
+  if (live.knockNoiseRaw !== undefined || live.knockCorrectionMax !== undefined) chips.push(["детонация", `сигнал ${live.knockNoiseRaw ?? "—"}, корр. ${num(live.knockCorrectionMax, 1)}°`]);
   if (live.richnessLoopActive !== undefined) chips.push(["регулировка смеси", live.richnessLoopActive ? "активна" : "неактивна", !live.richnessLoopActive]);
   if (live.acRequest !== undefined) chips.push(["кондиционер", live.acRequest ? "запрошен" : "нет", live.acRequest]);
   if (live.powerSteeringActive !== undefined) chips.push(["нагрузка руля", live.powerSteeringActive ? "да" : "нет", live.powerSteeringActive]);
+  if (live.parkNeutral !== undefined) chips.push(["Park/Neutral", live.parkNeutral ? "да" : "нет"]);
+  if (live.doubleRichnessLoopActive !== undefined) chips.push(["двойная смесь", live.doubleRichnessLoopActive ? "активна" : "нет"]);
+  if (live.afterIgnition !== undefined) chips.push(["+после зажигания", live.afterIgnition ? "есть" : "нет", !live.afterIgnition]);
   context.innerHTML = chips.length
     ? chips.map(([name, val, warn]) => `<span class="${warn ? "warn" : ""}">${escapeHtml(name)}: <b>${escapeHtml(val)}</b></span>`).join("")
     : "";
