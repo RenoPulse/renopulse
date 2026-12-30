@@ -445,7 +445,7 @@ export class VehicleIac extends VehicleFan {
     const data = await this.readNativeData(elm, "21 A9", 0xa9, 1800);
     if (!data || data.length < 11) return null;
     const throttlePotentiometerDeg = data[4] === undefined ? undefined : round(data[4] * 0.4, 1);
-    const closedThrottleLearnDeg = data[10];
+    const closedThrottleLearnDeg = data[10] === undefined ? undefined : round(data[10] * 0.4, 1);
     const throttle =
       throttlePotentiometerDeg === undefined || closedThrottleLearnDeg === undefined
         ? undefined
@@ -453,7 +453,8 @@ export class VehicleIac extends VehicleFan {
     return {
       rpm: u16(data, 0),
       voltage: data[2] === undefined ? undefined : round(data[2] * 0.032 + 8, 2),
-      map: data[3] === undefined ? undefined : round(data[3] * 3.7 + 103, 1),
+      // Формула DDT даёт мбар; в state.live.map используется кПа.
+      map: data[3] === undefined ? undefined : round((data[3] * 3.7 + 103) / 10, 1),
       throttle,
       throttlePotentiometerDeg,
       coolant: data[5] === undefined ? undefined : round(data[5] * 0.625 - 40, 1),

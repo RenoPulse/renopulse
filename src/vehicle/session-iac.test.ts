@@ -99,20 +99,35 @@ test("decodes Sirius frame 21 AA fuel, ignition and EVAP values", async () => {
 
 test("decodes Sirius frame 21 A9 throttle learning, oxygen and consumption context", async () => {
   const { session } = klineSession(ecu, (command) => {
-    if (command === "21 A9") return "61 A9 02 EE C0 5A 6C 81 70 32 30 00 2B 64 00 00";
+    // Реальный кадр с Logan: закрытый дроссель 0x2D, обучение 0x2D, MAP 0x3D.
+    if (command === "21 A9") return "61 A9 03 4D CA 3D 2D 87 43 35 2A 00 2D 0F 2A 00 04 97";
     return baseHandler(command);
   });
 
   const engine = await session["readIacEngineSnapshot"](session["elm"]!);
   expect(engine).toMatchObject({
-    rpm: 750,
-    closedThrottleLearnDeg: 43,
+    rpm: 845,
+    closedThrottleLearnDeg: 18,
     speed: 0,
   });
-  expect(engine!.throttlePotentiometerDeg).toBeCloseTo(43.2, 1);
-  expect(engine!.throttle).toBeCloseTo(0.5, 1);
-  expect(engine!.o2UpstreamMv).toBeCloseTo(488, 1);
-  expect(engine!.voltage).toBeCloseTo(14.14, 2);
+  expect(engine!.throttlePotentiometerDeg).toBeCloseTo(18, 1);
+  expect(engine!.throttle).toBeCloseTo(0, 1);
+  expect(engine!.map).toBeCloseTo(32.9, 1);
+  expect(engine!.o2UpstreamMv).toBeCloseTo(517.3, 1);
+  expect(engine!.voltage).toBeCloseTo(14.46, 2);
+});
+
+test("calculates throttle opening from scaled potentiometer and learned closed position", async () => {
+  const { session } = klineSession(ecu, (command) => {
+    // Потенциометр 0x38 = 22.4°, обученное закрытое положение 0x2D = 18°.
+    if (command === "21 A9") return "61 A9 03 4D CA 3D 38 87 43 35 2A 00 2D 0F 2A 00 04 97";
+    return baseHandler(command);
+  });
+
+  const engine = await session["readIacEngineSnapshot"](session["elm"]!);
+  expect(engine!.throttlePotentiometerDeg).toBeCloseTo(22.4, 1);
+  expect(engine!.closedThrottleLearnDeg).toBeCloseTo(18, 1);
+  expect(engine!.throttle).toBeCloseTo(6.9, 1);
 });
 
 test("IAC adaptation reset uses point command 11 80, not global 11 FF", async () => {
@@ -444,6 +459,32 @@ test("analysis report detects idle drops, high IAC duty and positive adaptation"
   expect(result.findings.some((f) => f.title.includes("провалы"))).toBe(true);
   expect(result.findings.some((f) => f.title.includes("аномально высокое"))).toBe(true);
   expect(result.findings.some((f) => f.title.includes("сторону открытия"))).toBe(true);
+});
+
+test("does not flag high IAC duty as critical on a cold engine", () => {
+  const started = Date.now() - 30_000;
+  const samples: IacSample[] = [];
+  for (let i = 0; i < 60; i++) {
+    samples.push({
+      time: started + i * 250,
+      source: "native",
+      rpm: 843 + (i % 3),
+      targetRpm: 869,
+      deltaRpm: -26,
+      duty: 36.4,
+      adaptation: 0.39,
+      throttleReleased: true,
+      coolant: 45,
+      voltage: 14.4,
+    });
+  }
+  const result = analyzeIacSamples(samples, started, started + 15_000, {
+    normalDutyMin: 6,
+    normalDutyMax: 22,
+    nominalIdleRpm: 800,
+  });
+  expect(result.findings.some((f) => f.title.includes("аномально высокое"))).toBe(false);
+  expect(result.findings.some((f) => f.title.includes("непрогретом"))).toBe(true);
 });
 
 test("analysis uses fuel, oxygen, closed-loop and EVAP context", () => {
