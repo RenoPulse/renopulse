@@ -17,6 +17,8 @@ async function waitIac(session: any, timeoutMs = 5000): Promise<void> {
 function baseHandler(command: string): string | undefined {
   if (command === "3E") return "7E";
   if (command === "21 AB") return "61 AB 00 00 02 EE 2E 05 33 00 12 0C";
+  if (command === "21 A9") return "61 A9 00 00 C0 5A 6C 81 70 32 30 00 2B 64 00 00";
+  if (command === "21 A2") return "61 A2 A0 00 00";
   if (command === "21 A1") return "61 A1 " + Array(20).fill("00").join(" ");
   return undefined;
 }
@@ -187,6 +189,92 @@ test("output test refuses to actuate when engine rpm cannot be verified", async 
   expect(commands).not.toContain("30 83 00 02");
 });
 
+test("output test still sends stop when the start command is not confirmed", async () => {
+  const { session, commands } = klineSession(ecu, (command) => {
+    if (command === "30 83 00 02") return "NO DATA";
+    if (command === "30 83 11 00") return "70 83 11";
+    return baseHandler(command);
+  });
+
+  session.startIacOutputTest({ cycles: 2, confirm: true });
+  await waitIac(session);
+
+  expect(session.state.iac.operation.phase).toBe("Ошибка");
+  expect(commands).toContain("30 83 00 02");
+  expect(commands).toContain("30 83 11 00");
+  expect(commands.indexOf("30 83 00 02")).toBeLessThan(commands.indexOf("30 83 11 00"));
+  expect((session.state.iac.lastAction?.details ?? []).join("\n")).toContain("Команда остановки подтверждена");
+});
+
+test("output test is marked failed when stop is not confirmed", async () => {
+  const { session } = klineSession(ecu, (command) => {
+    if (command === "30 83 00 02") return "70 83 01";
+    if (command === "30 83 01 00") return "70 83 02";
+    if (command === "30 83 11 00") return "NO DATA";
+    return baseHandler(command);
+  });
+
+  session.startIacOutputTest({ cycles: 2, confirm: true });
+  await waitIac(session);
+
+  expect(session.state.iac.operation.phase).toBe("Ошибка");
+  expect(session.state.iac.lastAction?.ok).toBe(false);
+  expect(session.state.iac.operation.message).toContain("остановки РХХ не подтверждена");
+  expect((session.state.iac.lastAction?.details ?? []).join("\n")).toContain("Команда остановки не подтверждена");
+});
+
+test("output test stops immediately if the engine starts during actuation", async () => {
+  let abReads = 0;
+  const { session, commands } = klineSession(ecu, (command) => {
+    if (command === "21 AB") {
+      abReads++;
+      return abReads <= 2
+        ? "61 AB 00 00 02 EE 2E 05 33 00 12 0C"
+        : "61 AB 02 EE 02 EE 2E 05 33 00 12 0C";
+    }
+    if (command === "30 83 00 02") return "70 83 01";
+    if (command === "30 83 01 00") return "70 83 01";
+    if (command === "30 83 11 00") return "70 83 11";
+    return baseHandler(command);
+  });
+
+  session.startIacOutputTest({ cycles: 2, confirm: true });
+  await waitIac(session, 7000);
+
+  expect(session.state.iac.operation.phase).toBe("Ошибка");
+  expect(session.state.iac.operation.message).toContain("Двигатель был запущен во время actuator test");
+  expect(commands).toContain("30 83 11 00");
+});
+
+test("output test refuses to actuate while the vehicle is moving", async () => {
+  const { session, commands } = klineSession(ecu, (command) => {
+    if (command === "21 A9") return "61 A9 00 00 C0 5A 6C 81 70 32 30 14 2B 64 00 00";
+    return baseHandler(command);
+  });
+
+  session.startIacOutputTest({ cycles: 2, confirm: true });
+  await waitIac(session);
+
+  expect(session.state.iac.operation.phase).toBe("Ошибка");
+  expect(session.state.iac.operation.message).toContain("Автомобиль движется");
+  expect(commands).not.toContain("30 83 00 02");
+});
+
+test("adaptation reset refuses to run while the vehicle is moving", async () => {
+  const { session, commands } = klineSession(ecu, (command) => {
+    if (command === "21 A9") return "61 A9 00 00 C0 5A 6C 81 70 32 30 14 2B 64 00 00";
+    if (command === "11 80") return "51 80";
+    return baseHandler(command);
+  });
+
+  session.resetIacAdaptation({ confirm: true });
+  await waitIac(session);
+
+  expect(session.state.iac.operation.phase).toBe("Ошибка");
+  expect(session.state.iac.operation.message).toContain("Автомобиль движется");
+  expect(commands).not.toContain("11 80");
+});
+
 test("target step sends documented correction command and requires confirmation", async () => {
   const { session, commands } = klineSession(ecu, (command) => {
     if (command === "3B D1 10") return "7B D1";
@@ -202,6 +290,67 @@ test("target step sends documented correction command and requires confirmation"
   expect(session.state.iac.operation.phase).toBe("Готово");
 });
 
+
+test("target step refuses correction while the vehicle is moving", async () => {
+  const { session, commands } = klineSession(ecu, (command) => {
+    if (command === "21 A9") return "61 A9 00 00 C0 5A 6C 81 70 32 30 14 2B 64 00 00";
+    if (command === "3B D1 10") return "7B D1";
+    return baseHandler(command);
+  });
+
+  session.startIacTargetStep({ direction: "increase", confirm: true });
+  await waitIac(session);
+
+  expect(session.state.iac.operation.phase).toBe("Ошибка");
+  expect(session.state.iac.operation.message).toContain("Автомобиль движется");
+  expect(commands).not.toContain("3B D1 10");
+});
+
+test("target step refuses correction above calm idle rpm", async () => {
+  const { session, commands } = klineSession(ecu, (command) => {
+    if (command === "21 AB") return "61 AB 05 DC 05 DC 2E 05 33 00 12 0C";
+    if (command === "3B D1 10") return "7B D1";
+    return baseHandler(command);
+  });
+
+  session.startIacTargetStep({ direction: "increase", confirm: true });
+  await waitIac(session);
+
+  expect(session.state.iac.operation.phase).toBe("Ошибка");
+  expect(session.state.iac.operation.message).toContain("вне безопасного диапазона");
+  expect(commands).not.toContain("3B D1 10");
+});
+
+test("target step refuses correction when throttle release cannot be confirmed", async () => {
+  const { session, commands } = klineSession(ecu, (command) => {
+    if (command === "21 AB") return "61 AB 02 EE 02 EE 2E 05 33 00 12 0C";
+    if (command === "21 A2") return "61 A2 80 00 00";
+    if (command === "3B D1 10") return "7B D1";
+    return baseHandler(command);
+  });
+
+  session.startIacTargetStep({ direction: "increase", confirm: true });
+  await waitIac(session);
+
+  expect(session.state.iac.operation.phase).toBe("Ошибка");
+  expect(session.state.iac.operation.message).toContain("дросселя");
+  expect(commands).not.toContain("3B D1 10");
+});
+
+test("active target test refuses to start above calm idle rpm", async () => {
+  const { session, commands } = klineSession(ecu, (command) => {
+    if (command === "21 AB") return "61 AB 05 DC 05 DC 2E 05 33 00 12 0C";
+    if (command === "3B D1 10") return "7B D1";
+    return baseHandler(command);
+  });
+
+  session.startIacTargetTest({ steps: 2, confirm: true });
+  await waitIac(session);
+
+  expect(session.state.iac.operation.phase).toBe("Ошибка");
+  expect(session.state.iac.operation.message).toContain("500–1200");
+  expect(commands).not.toContain("3B D1 10");
+});
 
 test("active target test restores exactly the number of applied correction steps", async () => {
   const { session, commands } = klineSession(ecu, (command) => {
@@ -228,6 +377,40 @@ test("active target test restores exactly the number of applied correction steps
   expect(commands.filter((c) => c === "3B D1 20")).toHaveLength(2);
   expect(session.state.iac.lastAction?.ok).toBe(true);
   expect(session.state.iac.operation.phase).toBe("Готово");
+});
+
+test("cancelled target test still sends confirmed inverse correction steps", async () => {
+  const { session, commands } = klineSession(ecu, (command) => {
+    if (command === "3B D1 10") return "7B D1";
+    if (command === "3B D1 20") return "7B D1";
+    if (command === "21 AB") return "61 AB 02 EE 02 EE 2E 05 33 00 12 0C";
+    return baseHandler(command);
+  });
+  const sample = (): IacSample => ({
+    time: Date.now(),
+    source: "native",
+    rpm: 750,
+    targetRpm: 750,
+    deltaRpm: 0,
+    throttleReleased: true,
+  });
+  session["collectIacSamples"] = async (_elm: unknown, _seconds: number, control: any, phase: string) => {
+    if (phase === "Наблюдение реакции") {
+      session.cancelIacOperation();
+      control.throwIfCancelled();
+    }
+    return Array.from({ length: 4 }, sample);
+  };
+
+  session.startIacTargetTest({ steps: 2, confirm: true });
+  await waitIac(session);
+
+  expect(session.state.iac.operation.phase).toBe("Отменено");
+  expect(commands.filter((c) => c === "3B D1 10")).toHaveLength(2);
+  expect(commands.filter((c) => c === "3B D1 20")).toHaveLength(2);
+  const details = (session.state.iac.lastAction?.details ?? []).join("\n");
+  expect(details).toContain("После прерывания теста обратные шаги");
+  expect(details).toContain("совпадает с исходным");
 });
 
 test("analysis report detects idle drops, high IAC duty and positive adaptation", () => {

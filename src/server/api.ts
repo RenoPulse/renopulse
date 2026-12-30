@@ -264,7 +264,7 @@ export async function handleApi(
 
       case "/api/quit":
         setTimeout(() => {
-          const timeout = new Promise((resolve) => setTimeout(resolve, 5000));
+          const timeout = new Promise((resolve) => setTimeout(resolve, 20_000));
           void Promise.race([session.disconnect(), timeout])
             .catch((error) => {
               logToFile(`[quit] ${formatError(error)}`);

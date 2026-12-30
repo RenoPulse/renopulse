@@ -29,6 +29,13 @@ interface IacRunOutcome {
   details?: string[];
 }
 
+interface IacSafetySnapshot {
+  rpm?: number;
+  speed?: number;
+  throttleReleased?: boolean;
+  correctionRpm?: number;
+}
+
 const ANALYSIS_MAX_SAMPLES = 12_000;
 const OUTPUT_STATUS_TEXT: Record<number, string> = {
   1: "выполняется",
@@ -189,7 +196,7 @@ export class VehicleIac extends VehicleFan {
     const outputId = normalizeHex(config.outputId ?? "");
     if (!outputId) throw new Error("В профиле не задан ID Output Control для РХХ");
     this.assertIacOperationAllowed();
-    const cycles = clamp(Math.round(options.cycles ?? config.outputCycles ?? 6), 1, 20);
+    const cycles = clamp(Math.round(options.cycles ?? config.outputCycles ?? 6), 1, 10);
     this.launchIacOperation("output-test", `30 ${outputId} 00 ${hexByte(cycles)}`, async (control) =>
       this.runIacOutputTest(outputId, cycles, control),
     );
@@ -346,6 +353,8 @@ export class VehicleIac extends VehicleFan {
       const cancelled = this.state.iac.operation.cancelRequested;
       const ok = !error && !cancelled;
       const message = error?.message ?? outcome?.message ?? "Операция завершена";
+      const errorDetails = (error as (Error & { details?: string[] }) | null)?.details;
+      const resultDetails = outcome?.details ?? errorDetails ?? [];
       const finalKind = kind;
       if (finalKind !== "analysis") {
         const action: IacActionResult = {
@@ -354,7 +363,7 @@ export class VehicleIac extends VehicleFan {
           finishedAt,
           ok,
           message,
-          details: outcome?.details ?? [],
+          details: resultDetails,
         };
         this.state.iac.lastAction = action;
       }
@@ -369,7 +378,7 @@ export class VehicleIac extends VehicleFan {
       };
       if (!ok) this.state.iac.error = message;
       this.log(ok ? "ok" : cancelled ? "warn" : "error", `РХХ/${finalKind}: ${message}`);
-      for (const detail of outcome?.details ?? []) this.log("info", `РХХ: ${detail}`);
+      for (const detail of resultDetails) this.log("info", `РХХ: ${detail}`);
       this.emitState();
     })();
 
@@ -659,6 +668,7 @@ export class VehicleIac extends VehicleFan {
     phase: string,
     progressBase: number,
     progressSpan: number,
+    unsafeReason?: (sample: IacSample) => string | null,
   ): Promise<IacSample[]> {
     const startedAt = Date.now();
     const deadline = startedAt + seconds * 1000;
@@ -677,6 +687,8 @@ export class VehicleIac extends VehicleFan {
       if (sample) {
         sample = await this.enrichSample(elm, sample, counter);
         out.push(sample);
+        const unsafe = unsafeReason?.(sample);
+        if (unsafe) throw new Error(unsafe);
         this.iacSamples.push(sample);
         if (this.iacSamples.length > ANALYSIS_MAX_SAMPLES) {
           this.iacSamples.splice(0, this.iacSamples.length - ANALYSIS_MAX_SAMPLES);
@@ -749,12 +761,44 @@ export class VehicleIac extends VehicleFan {
     }
   }
 
-  private async readRpmForSafety(elm: Elm327Client): Promise<number | undefined> {
+  private async readIacSafetySnapshot(elm: Elm327Client): Promise<IacSafetySnapshot> {
+    const out: IacSafetySnapshot = {};
     if (this.profile?.iac?.native) {
       const native = await this.readIacNativeSnapshot(elm, 1600).catch(() => null);
-      if (native?.rpm !== undefined) return native.rpm;
+      out.rpm = native?.rpm;
+      out.correctionRpm = native?.aftersalesCorrectionRpm;
+      const engine = await this.readIacEngineSnapshot(elm).catch(() => null);
+      out.speed = engine?.speed;
+      const flags = await this.readIacFlags(elm).catch(() => null);
+      out.throttleReleased = flags?.throttleReleased;
     }
-    return this.readPidNow(elm, "0C");
+    if (out.rpm === undefined) out.rpm = await this.readPidNow(elm, "0C");
+    if (out.speed === undefined) out.speed = await this.readPidNow(elm, "0D");
+    return out;
+  }
+
+  private assertIacStationarySafety(safety: IacSafetySnapshot, operation: string): void {
+    if (safety.rpm === undefined) {
+      throw new Error(`Не удалось достоверно прочитать обороты двигателя. ${operation} отменена: нельзя подтвердить состояние двигателя.`);
+    }
+    if (safety.speed === undefined) {
+      throw new Error(`Не удалось достоверно прочитать скорость автомобиля. ${operation} отменена: активные операции РХХ выполняются только на стоящем автомобиле.`);
+    }
+    if (safety.speed > 2) {
+      throw new Error(`Автомобиль движется (${round(safety.speed, 0)} км/ч). ${operation} отменена: активные операции РХХ выполняются только на стоящем автомобиле.`);
+    }
+  }
+
+  private assertIacCorrectionSafety(safety: IacSafetySnapshot, operation: string): void {
+    this.assertIacStationarySafety(safety, operation);
+    if ((safety.rpm ?? 0) > 100 && ((safety.rpm ?? 0) < 500 || (safety.rpm ?? 0) > 1200)) {
+      throw new Error(`Обороты двигателя вне безопасного диапазона (${Math.round(safety.rpm ?? 0)} об/мин). ${operation} отменена: выполняйте её при заглушённом двигателе или спокойном холостом ходу 500–1200 об/мин.`);
+    }
+    if ((safety.rpm ?? 0) > 250 && safety.throttleReleased !== true) {
+      throw new Error(safety.throttleReleased === false
+        ? `Педаль дросселя нажата или ЭБУ не считает её отпущенной. ${operation} отменена.`
+        : `Не удалось подтвердить, что педаль дросселя отпущена. ${operation} отменена.`);
+    }
   }
 
   private async runIacOutputTest(
@@ -766,12 +810,10 @@ export class VehicleIac extends VehicleFan {
     control.progress(0.04, "Проверка безопасности", "Проверяю, что двигатель заглушён");
     await this.ensureReadyForIac(elm);
 
-    const rpm = await this.readRpmForSafety(elm);
-    if (rpm === undefined) {
-      throw new Error("Не удалось достоверно прочитать обороты двигателя. Actuator test отменён: без этого нельзя безопасно подтвердить, что двигатель заглушён.");
-    }
-    if (rpm > 300) {
-      throw new Error(`Двигатель работает (${Math.round(rpm)} об/мин). Actuator test РХХ выполняется только при включённом зажигании и заглушённом двигателе.`);
+    const safety = await this.readIacSafetySnapshot(elm);
+    this.assertIacStationarySafety(safety, "Actuator test РХХ");
+    if ((safety.rpm ?? 0) > 300) {
+      throw new Error(`Двигатель работает (${Math.round(safety.rpm ?? 0)} об/мин). Actuator test РХХ выполняется только при включённом зажигании и заглушённом двигателе.`);
     }
     const before = this.profile?.iac?.native
       ? await this.readIacNativeSnapshot(elm, 1500).catch(() => null)
@@ -782,18 +824,20 @@ export class VehicleIac extends VehicleFan {
     const statusCommand = `30 ${outputId} 01 00`;
     const stopCommand = `30 ${outputId} 11 00`;
     let terminalError: Error | null = null;
-    let started = false;
+    let startAttempted = false;
+    let stopConfirmed = false;
     let lastStatus: number | undefined;
+    let monitorCounter = 0;
     const details: string[] = [];
 
     try {
       control.progress(0.18, "Запуск actuator test", startCommand);
+      startAttempted = true;
       const startResult = await elm.command(startCommand, { timeoutMs: 6000 });
       const startBytes = positiveService(startResult, 0x30);
       if (startBytes[1] !== parseInt(outputId, 16)) {
         details.push(`Предупреждение: в ответе ID ${hexByte(startBytes[1] ?? 0)}, ожидался ${outputId}`);
       }
-      started = true;
       lastStatus = startBytes[2];
       details.push(`ЭБУ принял запуск теста: ${bytesToHex(startBytes)}`);
 
@@ -813,6 +857,13 @@ export class VehicleIac extends VehicleFan {
         } catch {
           // Некоторые прошивки не поддерживают отдельный запрос статуса.
         }
+        monitorCounter++;
+        if (monitorCounter % 3 === 0) {
+          const rpmNow = await this.readIacNativeSnapshot(elm, 1200).catch(() => null);
+          if ((rpmNow?.rpm ?? 0) > 300) {
+            throw new Error(`Двигатель был запущен во время actuator test (${Math.round(rpmNow?.rpm ?? 0)} об/мин). Тест немедленно остановлен.`);
+          }
+        }
         if (lastStatus === 2 || lastStatus === 17) break;
       }
 
@@ -825,16 +876,28 @@ export class VehicleIac extends VehicleFan {
       terminalError = error instanceof Error ? error : new Error(String(error));
     }
 
-    if (started) {
+    if (startAttempted) {
       try {
         const stopResult = await elm.command(stopCommand, { timeoutMs: 3000, quiet: true });
-        positiveService(stopResult, 0x30);
-        details.push(`Команда остановки подтверждена: ${stopCommand}`);
+        const stopBytes = positiveService(stopResult, 0x30);
+        if (stopBytes[2] !== 2 && stopBytes[2] !== 17) {
+          throw new Error(`ЭБУ не подтвердил остановленное состояние (status ${stopBytes[2] ?? "—"})`);
+        }
+        stopConfirmed = true;
+        details.push(`Команда остановки подтверждена: ${stopCommand}, статус ${OUTPUT_STATUS_TEXT[stopBytes[2]!]}`);
       } catch (error) {
         details.push(`Команда остановки не подтверждена: ${error instanceof Error ? error.message : String(error)}`);
       }
     }
-    if (terminalError) throw terminalError;
+    if (terminalError) {
+      (terminalError as Error & { details?: string[] }).details = details;
+      throw terminalError;
+    }
+    if (startAttempted && !stopConfirmed) {
+      const error = new Error("Actuator test завершён с ошибкой: команда остановки РХХ не подтверждена. Перед повторным запуском выключите зажигание на 10–15 секунд и проверьте связь/питание.");
+      (error as Error & { details?: string[] }).details = details;
+      throw error;
+    }
 
     await control.pause(700);
     const after = this.profile?.iac?.native
@@ -884,35 +947,53 @@ export class VehicleIac extends VehicleFan {
     await this.ensureReadyForIac(elm);
     const demoEngine = this.state.demo;
     if (demoEngine) await this.setDemoEngine(elm, true);
-    const rpm = await this.readRpmForSafety(elm);
-    if (rpm === undefined || rpm < 500) {
+    const safety = await this.readIacSafetySnapshot(elm);
+    if (safety.rpm === undefined || safety.rpm < 500 || safety.rpm > 1200) {
       if (demoEngine) await this.setDemoEngine(elm, false);
-      throw new Error(rpm === undefined
+      throw new Error(safety.rpm === undefined
         ? "Не удалось достоверно прочитать обороты двигателя. Активный тест отменён."
-        : "Активный тест выполняется только на работающем двигателе на холостом ходу");
+        : `Активный тест выполняется только на спокойном холостом ходу (500–1200 об/мин), сейчас ${Math.round(safety.rpm)} об/мин.`);
     }
+    try {
+      this.assertIacCorrectionSafety(safety, "Активный тест РХХ");
+    } catch (error) {
+      if (demoEngine) await this.setDemoEngine(elm, false);
+      throw error;
+    }
+    const baselineCorrectionRpm = safety.correctionRpm;
 
     let applied = 0;
+    let correctionAttempted = false;
+    let normalRestoreCompleted = false;
+    let restorationConfirmed: boolean | null = null;
     const details: string[] = [];
+    const targetUnsafeReason = (sample: IacSample): string | null => {
+      if ((sample.speed ?? 0) > 2) return `Автомобиль начал движение во время активного теста (${round(sample.speed ?? 0, 0)} км/ч). Тест прерван, восстанавливаю коррекцию.`;
+      if (sample.throttleReleased === false) return "Педаль дросселя нажата во время активного теста. Тест прерван, восстанавливаю коррекцию.";
+      if ((sample.rpm ?? 0) > 1500) return `Обороты вышли за безопасный диапазон теста (${Math.round(sample.rpm ?? 0)} об/мин). Тест прерван, восстанавливаю коррекцию.`;
+      return null;
+    };
     try {
-      const baseline = await this.collectIacSamples(elm, 4, control, "Исходная точка", 0.04, 0.18);
+      const baseline = await this.collectIacSamples(elm, 4, control, "Исходная точка", 0.04, 0.18, targetUnsafeReason);
       for (let i = 0; i < steps; i++) {
+        correctionAttempted = true;
         await this.writeIdleCorrection(elm, config.idleIncrease!, control, "Увеличение цели");
         applied++;
         await control.pause(350);
       }
       details.push(`Целевой холостой ход временно увеличен на ${steps * (config.idleStepRpm ?? 16)} об/мин сервисной коррекцией.`);
 
-      const elevated = await this.collectIacSamples(elm, 7, control, "Наблюдение реакции", 0.24, 0.46);
+      const elevated = await this.collectIacSamples(elm, 7, control, "Наблюдение реакции", 0.24, 0.46, targetUnsafeReason);
       const restoreCount = applied;
       for (let i = 0; i < restoreCount; i++) {
         await this.writeIdleCorrection(elm, config.idleDecrease!, control, "Восстановление коррекции");
         applied--;
         await control.pause(300);
       }
+      normalRestoreCompleted = true;
       details.push("Сервисная коррекция возвращена тем же числом обратных шагов.");
 
-      const recovery = await this.collectIacSamples(elm, 4, control, "Контроль восстановления", 0.72, 0.24);
+      const recovery = await this.collectIacSamples(elm, 4, control, "Контроль восстановления", 0.72, 0.24, targetUnsafeReason);
       const baselineRpm = mean(baseline.map((sample) => sample.rpm).filter((v): v is number => v !== undefined));
       const elevatedRpm = mean(elevated.map((sample) => sample.rpm).filter((v): v is number => v !== undefined));
       const recoveryRpm = mean(recovery.map((sample) => sample.rpm).filter((v): v is number => v !== undefined));
@@ -929,13 +1010,50 @@ export class VehicleIac extends VehicleFan {
       if (restored !== undefined) {
         details.push(`После возврата коррекции отклонение от исходной точки ${restored >= 0 ? "+" : ""}${round(restored, 0)} об/мин.`);
       }
+      const finalSnapshot = this.profile?.iac?.native
+        ? await this.readIacNativeSnapshot(elm, 1500).catch(() => null)
+        : null;
+      if (baselineCorrectionRpm !== undefined && finalSnapshot?.aftersalesCorrectionRpm !== undefined) {
+        restorationConfirmed = finalSnapshot.aftersalesCorrectionRpm === baselineCorrectionRpm;
+        if (restorationConfirmed) {
+          details.push(`Возврат сервисной коррекции подтверждён ЭБУ: ${finalSnapshot.aftersalesCorrectionRpm} об/мин, как до теста.`);
+        } else {
+          details.push(`Внимание: ЭБУ показывает сервисную коррекцию ${finalSnapshot.aftersalesCorrectionRpm} об/мин вместо исходных ${baselineCorrectionRpm} об/мин. Не продолжайте активные операции; проверьте значение и при необходимости верните его кнопками ±1 шаг или сбросом адаптаций.`);
+        }
+      } else {
+        details.push("Не удалось повторно прочитать сервисную коррекцию после теста: возврат отправлен, но численно не подтверждён.");
+      }
+    } catch (error) {
+      const caught = error instanceof Error ? error : new Error(String(error));
+      (caught as Error & { details?: string[] }).details = details;
+      throw caught;
     } finally {
       while (applied > 0) {
         try {
-          await elm.command(config.idleDecrease!, { timeoutMs: 3500, quiet: true });
+          const restoreResult = await elm.command(config.idleDecrease!, { timeoutMs: 3500, quiet: true });
+          positiveService(restoreResult, 0x3b);
           applied--;
         } catch {
           break;
+        }
+      }
+      if (correctionAttempted && !normalRestoreCompleted) {
+        if (applied === 0) {
+          details.push("После прерывания теста обратные шаги сервисной коррекции были отправлены и подтверждены.");
+        } else {
+          details.push(`Внимание: после прерывания не удалось подтвердить ${applied} обратных шагов сервисной коррекции. Проверьте значение коррекции в live-данных перед любыми дальнейшими операциями.`);
+        }
+        const interruptedSnapshot = this.profile?.iac?.native
+          ? await this.readIacNativeSnapshot(elm, 1500).catch(() => null)
+          : null;
+        if (baselineCorrectionRpm !== undefined && interruptedSnapshot?.aftersalesCorrectionRpm !== undefined) {
+          if (interruptedSnapshot.aftersalesCorrectionRpm === baselineCorrectionRpm) {
+            details.push(`После прерывания значение сервисной коррекции совпадает с исходным: ${baselineCorrectionRpm} об/мин.`);
+          } else {
+            details.push(`Внимание после прерывания: ЭБУ показывает сервисную коррекцию ${interruptedSnapshot.aftersalesCorrectionRpm} об/мин вместо исходных ${baselineCorrectionRpm} об/мин. Не продолжайте активные операции до ручной проверки.`);
+          }
+        } else if (correctionAttempted) {
+          details.push("После прерывания не удалось численно подтвердить итоговую сервисную коррекцию.");
         }
       }
       if (demoEngine) await this.setDemoEngine(elm, false);
@@ -943,7 +1061,11 @@ export class VehicleIac extends VehicleFan {
 
     control.progress(1, "Готово");
     return {
-      message: "Активный тест реакции РХХ завершён, сервисная коррекция восстановлена",
+      message: restorationConfirmed === true
+        ? "Активный тест реакции РХХ завершён, возврат сервисной коррекции подтверждён"
+        : restorationConfirmed === false
+          ? "Активный тест завершён, но возврат сервисной коррекции не подтверждён — проверьте предупреждение в деталях"
+          : "Активный тест завершён, возврат коррекции отправлен, но численно не подтверждён",
       details,
     };
   }
@@ -959,6 +1081,8 @@ export class VehicleIac extends VehicleFan {
     const before = this.profile?.iac?.native
       ? await this.readIacNativeSnapshot(elm, 1500).catch(() => null)
       : null;
+    const safety = await this.readIacSafetySnapshot(elm);
+    this.assertIacCorrectionSafety(safety, "Изменение сервисной коррекции холостого хода");
     const command = direction === "increase" ? config.idleIncrease! : config.idleDecrease!;
     await this.writeIdleCorrection(elm, command, control, "Изменение коррекции");
     await control.pause(900);
@@ -988,12 +1112,10 @@ export class VehicleIac extends VehicleFan {
     const elm = this.requireElm();
     control.progress(0.05, "Проверка безопасности", "Проверяю, что двигатель заглушён");
     await this.ensureReadyForIac(elm);
-    const rpm = await this.readRpmForSafety(elm);
-    if (rpm === undefined) {
-      throw new Error("Не удалось достоверно прочитать обороты двигателя. Сброс обучения отменён: без этого нельзя безопасно подтвердить, что двигатель заглушён.");
-    }
-    if (rpm > 300) {
-      throw new Error(`Двигатель работает (${Math.round(rpm)} об/мин). Сброс обучения РХХ выполняется только при включённом зажигании и заглушённом двигателе.`);
+    const safety = await this.readIacSafetySnapshot(elm);
+    this.assertIacStationarySafety(safety, "Сброс обучения РХХ");
+    if ((safety.rpm ?? 0) > 300) {
+      throw new Error(`Двигатель работает (${Math.round(safety.rpm ?? 0)} об/мин). Сброс обучения РХХ выполняется только при включённом зажигании и заглушённом двигателе.`);
     }
     control.throwIfCancelled();
 
@@ -1022,7 +1144,7 @@ export class VehicleIac extends VehicleFan {
     if (!task) return;
     await Promise.race([
       task.catch(() => undefined),
-      sleep(5000),
+      sleep(20_000),
     ]);
   }
 }
