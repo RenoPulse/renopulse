@@ -56,6 +56,7 @@ function renderAnalysis(analysis) {
     ["EVAP средний/max", stats.canisterPurgeDutyMean === undefined ? "—" : `${num(stats.canisterPurgeDutyMean, 0)} / ${num(stats.canisterPurgeDutyMax, 0)}%`],
     ["A/C / руль", stats.acRequestShare === undefined && stats.powerSteeringActiveShare === undefined ? "—" : `${pct(stats.acRequestShare)} / ${pct(stats.powerSteeringActiveShare)}`],
     ["Колебания", String(stats.oscillationCount ?? 0)],
+    ["Валидных точек ХХ", stats.idleValidSamples === undefined ? "—" : `${stats.idleValidSamples} (${pct(stats.idleValidShare)})`],
     ["Точек", `${stats.samples ?? 0} (${analysis.source === "native" ? "native" : "OBD"})`],
   ];
   const summary = rows.map(([name, val]) => `<div><span>${escapeHtml(name)}</span><b>${escapeHtml(val)}</b></div>`).join("");
@@ -94,6 +95,23 @@ export function renderIac() {
   } else {
     badge.textContent = "Sirius/EMS native";
     badge.className = "iac-badge native";
+  }
+
+  const modeEl = $("iac-mode");
+  const mode = live.idleMode;
+  const modeText = {
+    idle: "режим: холостой ход",
+    driving: "движение — показания не про ХХ",
+    throttle: "педаль/дроссель — не ХХ",
+    inactive: "регуляция ХХ неактивна",
+    unknown: "режим ХХ не подтверждён",
+  };
+  if (mode && app.state.connected && modeText[mode]) {
+    modeEl.hidden = false;
+    modeEl.textContent = modeText[mode];
+    modeEl.className = `iac-mode ${mode === "idle" ? "good" : mode === "unknown" ? "" : "warn"}`;
+  } else {
+    modeEl.hidden = true;
   }
 
   $("iac-support-note").textContent = configured
@@ -146,7 +164,7 @@ export function renderIac() {
   if (live.richnessLoopActive !== undefined) chips.push(["регулировка смеси", live.richnessLoopActive ? "активна" : "неактивна", !live.richnessLoopActive]);
   if (live.acRequest !== undefined) chips.push(["кондиционер", live.acRequest ? "запрошен" : "нет", live.acRequest]);
   if (live.powerSteeringActive !== undefined) chips.push(["нагрузка руля", live.powerSteeringActive ? "да" : "нет", live.powerSteeringActive]);
-  if (live.parkNeutral !== undefined) chips.push(["Park/Neutral", live.parkNeutral ? "да" : "нет"]);
+  if (live.parkNeutral !== undefined) chips.push(["P/N бит ЭБУ*", live.parkNeutral ? "да" : "нет"]);
   if (live.doubleRichnessLoopActive !== undefined) chips.push(["двойная смесь", live.doubleRichnessLoopActive ? "активна" : "нет"]);
   if (live.afterIgnition !== undefined) chips.push(["+после зажигания", live.afterIgnition ? "есть" : "нет", !live.afterIgnition]);
   context.innerHTML = chips.length

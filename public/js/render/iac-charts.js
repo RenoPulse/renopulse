@@ -207,8 +207,43 @@ function deltaOf(sample) {
   return null;
 }
 
+function classifySample(sample) {
+  if ((sample.speed ?? 0) > 2) return "driving";
+  if (sample.throttleReleased === false || (sample.throttle ?? 0) > 3) return "throttle";
+  if (sample.idleActive === false) return "inactive";
+  if (
+    sample.speed === undefined &&
+    sample.throttle === undefined &&
+    sample.throttleReleased === undefined &&
+    sample.idleActive === undefined
+  ) return "unknown";
+  return "idle";
+}
+
+function carryForwardSignals(samples) {
+  const keys = ["speed", "throttle", "throttleReleased", "idleActive", "acRequest", "powerSteeringActive", "acceleratedIdle"];
+  const last = new Map();
+  return samples.map((sample) => {
+    const out = { ...sample };
+    for (const key of keys) {
+      if (sample[key] !== undefined) {
+        last.set(key, { value: sample[key], time: sample.time });
+      } else {
+        const carried = last.get(key);
+        if (carried && sample.time - carried.time <= 4000) out[key] = carried.value;
+      }
+    }
+    return out;
+  });
+}
+
+function isIdleSample(sample) {
+  const mode = classifySample(sample);
+  return mode === "idle" || mode === "unknown";
+}
+
 function drawRpmChart(samples) {
-  const prepared = prepCanvas("iac-chart-rpm", 236);
+  const prepared = prepCanvas("iac-chart-rpm", 252);
   if (!prepared) return;
   const { ctx, width, height } = prepared;
   if (samples.length < 2) return emptyMessage(ctx, width, height, "График появится после нескольких секунд записи");
@@ -221,6 +256,24 @@ function drawRpmChart(samples) {
   if (!range) return emptyMessage(ctx, width, height, "В выборке нет оборотов двигателя");
   const yRpm = yMapper(range.min, range.max, rpmTop, rpmHeight);
   laneFrame(ctx, left, width, rpmTop, rpmHeight, "об/мин", String(Math.round(range.max)), String(Math.round(range.min)));
+  // Затенение участков, не соответствующих холостому ходу (движение/педаль/регуляция неактивна).
+  let shadeStart = null;
+  const flushShade = (endTime) => {
+    if (shadeStart === null) return;
+    const x0 = x(shadeStart);
+    const x1 = x(endTime);
+    ctx.fillStyle = "rgba(248,113,113,0.07)";
+    ctx.fillRect(x0, rpmTop, Math.max(1, x1 - x0), rpmHeight);
+    shadeStart = null;
+  };
+  for (const sample of samples) {
+    if (!isIdleSample(sample)) {
+      if (shadeStart === null) shadeStart = sample.time;
+    } else {
+      flushShade(sample.time);
+    }
+  }
+  flushShade(samples[samples.length - 1].time);
   series(ctx, samples, "targetRpm", x, yRpm, COLORS.target, { dash: [5, 4], lineWidth: 1.4 });
   series(ctx, samples, "rpm", x, yRpm, COLORS.rpm, { lineWidth: 1.8 });
   ctx.fillStyle = COLORS.target;
@@ -248,6 +301,7 @@ function drawRpmChart(samples) {
   const eventsTop = corrTop + corrHeight + 10;
   const rowHeight = 8;
   const rows = [
+    ["движение", (s) => (s.speed ?? 0) > 2, "rgba(248,113,113,0.65)"],
     ["педаль", (s) => s.throttleReleased === false, COLORS.eventThrottle],
     ["A/C", (s) => s.acRequest === true, COLORS.eventAc],
     ["руль", (s) => s.powerSteeringActive === true, COLORS.eventSteer],
@@ -427,8 +481,15 @@ function drawHistogram(samples) {
   const prepared = prepCanvas("iac-chart-hist", 168);
   if (!prepared) return;
   const { ctx, width, height } = prepared;
-  const deltas = samples.map(deltaOf).filter((v) => v !== null);
-  if (deltas.length < 5) return emptyMessage(ctx, width, height, "Для гистограммы нужно больше точек с целью/оборотами");
+  const idleSamples = samples.filter(isIdleSample);
+  const deltas = idleSamples.map(deltaOf).filter((v) => v !== null);
+  if (deltas.length < 5) return emptyMessage(ctx, width, height, "Для гистограммы нужно больше точек холостого хода");
+  if (idleSamples.length < samples.length) {
+    ctx.fillStyle = COLORS.label;
+    ctx.font = "9px Segoe UI, sans-serif";
+    ctx.textAlign = "right";
+    ctx.fillText(`только режим ХХ: ${idleSamples.length} из ${samples.length} точек`, width - 12, 10);
+  }
   let lo = Math.min(...deltas);
   let hi = Math.max(...deltas);
   lo = Math.min(lo, -30);
@@ -487,10 +548,11 @@ function drawScatter(samples) {
   const prepared = prepCanvas("iac-chart-scatter", 200);
   if (!prepared) return;
   const { ctx, width, height } = prepared;
-  const points = samples
+  const idleScatterSamples = samples.filter(isIdleSample);
+  const points = idleScatterSamples
     .map((sample, index) => ({ duty: Number(sample.duty), err: deltaOf(sample), index }))
     .filter((point) => finite(point.duty) && point.err !== null);
-  if (points.length < 5) return emptyMessage(ctx, width, height, "Scatter требует native-данных RCO и оборотов");
+  if (points.length < 5) return emptyMessage(ctx, width, height, "Scatter требует native-данных RCO и оборотов в режиме ХХ");
   let dutyLo = Infinity;
   let dutyHi = -Infinity;
   let errMax = 40;
@@ -545,7 +607,8 @@ function drawScatter(samples) {
 export function drawIacCharts() {
   const container = $("iac-charts");
   if (!container) return;
-  const samples = Array.isArray(app.iacSamples) ? app.iacSamples : [];
+  const rawSamples = Array.isArray(app.iacSamples) ? app.iacSamples : [];
+  const samples = carryForwardSignals(rawSamples);
   const empty = $("iac-charts-empty");
   if (empty) empty.hidden = samples.length >= 2;
   drawRpmChart(samples);

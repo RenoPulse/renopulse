@@ -134,6 +134,8 @@ export interface IacLiveState {
   parkNeutral?: boolean;
   richnessLoopActive?: boolean;
   doubleRichnessLoopActive?: boolean;
+  /** Текущий режим по классификатору холостого хода: idle/driving/throttle/inactive/unknown. */
+  idleMode?: string;
   readAt?: number | null;
   circuit: IacCircuitState;
 }
@@ -226,6 +228,10 @@ export interface IacAnalysisStats {
   acRequestShare?: number;
   powerSteeringActiveShare?: number;
   richnessLoopActiveShare?: number;
+  /** Сколько точек реально соответствовало режиму холостого хода. */
+  idleValidSamples?: number;
+  idleValidShare?: number;
+  drivingExcludedSamples?: number;
 }
 
 export interface IacAnalysisResult {

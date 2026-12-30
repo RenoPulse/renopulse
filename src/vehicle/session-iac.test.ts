@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import siriusProfile from "../../profiles/renault-kline-sirius32.json";
 import type { EcuProfile, IacSample } from "../types";
-import { analyzeIacSamples } from "./iac-metrics";
+import { analyzeIacSamples, carryForwardIacSignals, classifyIacIdleSample } from "./iac-metrics";
 import { klineSession } from "./session-test-utils";
 
 const ecu = siriusProfile as EcuProfile;
@@ -542,4 +542,113 @@ test("analysis uses fuel, oxygen, closed-loop and EVAP context", () => {
   expect(result.findings.some((f) => f.title.includes("лямбды почти не переключается"))).toBe(true);
   expect(result.findings.some((f) => f.title.includes("дополнительная нагрузка"))).toBe(true);
   expect(result.findings.some((f) => f.title.includes("Время впрыска"))).toBe(true);
+});
+
+test("idle classifier distinguishes driving, throttle, inactive, idle and unknown", () => {
+  expect(classifyIacIdleSample({ speed: 30 })).toBe("driving");
+  expect(classifyIacIdleSample({ speed: 0, throttleReleased: false })).toBe("throttle");
+  expect(classifyIacIdleSample({ speed: 0, throttle: 8 })).toBe("throttle");
+  expect(classifyIacIdleSample({ speed: 0, throttleReleased: true, idleActive: false })).toBe("inactive");
+  expect(classifyIacIdleSample({ speed: 0, throttleReleased: true, idleActive: true })).toBe("idle");
+  expect(classifyIacIdleSample({})).toBe("unknown");
+  // Движение важнее отпущенной педали: в накате регуляция ХХ всё равно неактивна по смыслу.
+  expect(classifyIacIdleSample({ speed: 15, throttleReleased: true, idleActive: true })).toBe("driving");
+});
+
+test("carryForwardIacSignals extends sparse speed and flags for up to 4 seconds", () => {
+  const t0 = 1_000_000;
+  const samples: IacSample[] = [
+    { time: t0, source: "native", speed: 40, throttleReleased: true },
+    { time: t0 + 500, source: "native" },
+    { time: t0 + 2000, source: "native" },
+    { time: t0 + 5100, source: "native" },
+  ];
+  const filled = carryForwardIacSignals(samples);
+  expect(filled[1]?.speed).toBe(40);
+  expect(filled[2]?.speed).toBe(40);
+  expect(filled[3]?.speed).toBeUndefined();
+  expect(filled[1]?.throttleReleased).toBe(true);
+  // Исходные объекты не мутируются.
+  expect(samples[1]?.speed).toBeUndefined();
+});
+
+test("analysis excludes driving segments from idle statistics", () => {
+  const started = Date.now() - 40_000;
+  const samples: IacSample[] = [];
+  for (let i = 0; i < 160; i++) {
+    const driving = i >= 60 && i < 110;
+    samples.push({
+      time: started + i * 250,
+      source: "native",
+      rpm: driving ? 2100 : 748 + (i % 4),
+      targetRpm: 750,
+      deltaRpm: driving ? 1350 : (i % 4) - 2,
+      duty: driving ? 45 : 15,
+      adaptation: 1,
+      speed: driving ? 55 : 0,
+      throttleReleased: true,
+      idleActive: true,
+      coolant: 88,
+      voltage: 14.2,
+    });
+  }
+  const result = analyzeIacSamples(samples, started, started + 40_000, { nominalIdleRpm: 750 });
+  expect(result.valid).toBe(true);
+  // Средние считаются только по стоящему автомобилю: без влияния 2100 об/мин движения.
+  expect(result.stats.rpmMean).toBeLessThan(800);
+  expect(result.stats.dutyMean).toBeLessThan(20);
+  expect(result.stats.drivingExcludedSamples).toBe(50);
+  expect(result.stats.idleValidSamples).toBe(110);
+  expect(result.stats.idleValidShare).toBeCloseTo(0.688, 3);
+  expect(result.findings.some((f) => f.text.includes("движение автомобиля"))).toBe(true);
+});
+
+test("analysis excludes sparse-speed driving via carry-forward classification", () => {
+  const started = Date.now() - 30_000;
+  const samples: IacSample[] = [];
+  for (let i = 0; i < 100; i++) {
+    const driving = i >= 40 && i < 70;
+    samples.push({
+      time: started + i * 250,
+      source: "native",
+      rpm: driving ? 1800 : 750,
+      targetRpm: 750,
+      // Скорость приходит редко — раз в 10 точек, как в реальном цикле обогащения.
+      speed: i % 10 === 0 ? (driving ? 40 : 0) : undefined,
+      throttleReleased: true,
+      idleActive: true,
+      coolant: 88,
+      voltage: 14,
+    });
+  }
+  const result = analyzeIacSamples(samples, started, started + 25_000, { nominalIdleRpm: 750 });
+  expect(result.valid).toBe(true);
+  // Большая часть движущегося участка исключена, несмотря на редкие отсчёты скорости.
+  expect(result.stats.drivingExcludedSamples ?? 0).toBeGreaterThan(20);
+  expect(result.stats.rpmMean).toBeLessThan(850);
+});
+
+test("analysis reports mostly non-idle recording as limited but honest", () => {
+  const started = Date.now() - 20_000;
+  const samples: IacSample[] = [];
+  for (let i = 0; i < 80; i++) {
+    const idle = i < 15;
+    samples.push({
+      time: started + i * 250,
+      source: "native",
+      rpm: idle ? 750 : 2200,
+      targetRpm: 750,
+      speed: idle ? 0 : 60,
+      throttleReleased: true,
+      idleActive: true,
+      coolant: 88,
+      voltage: 14,
+    });
+  }
+  const result = analyzeIacSamples(samples, started, started + 20_000, { nominalIdleRpm: 750 });
+  expect(result.valid).toBe(true);
+  expect(result.stats.idleValidShare).toBeCloseTo(0.188, 3);
+  const exclusion = result.findings.find((f) => f.text.includes("исключены"));
+  expect(exclusion).toBeDefined();
+  expect(exclusion?.severity).toBe("warn");
 });

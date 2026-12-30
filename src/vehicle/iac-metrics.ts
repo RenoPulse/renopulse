@@ -45,6 +45,57 @@ function roundedStats(stats: IacAnalysisStats): IacAnalysisStats {
   ) as IacAnalysisStats;
 }
 
+export type IacIdleMode = "idle" | "driving" | "throttle" | "inactive" | "unknown";
+
+/**
+ * Классификация точки записи по режиму работы двигателя. Для корректной
+ * статистики холостого хода важен не сам факт нейтрали (датчика передачи на
+ * МКПП нет), а режим регулирования ХХ: автомобиль стоит, педаль отпущена и ЭБУ
+ * подтверждает активную регуляцию. Отсутствующие сигналы не дисквалифицируют
+ * точку: часть профилей/адаптеров не даёт всех битов.
+ */
+export function classifyIacIdleSample(
+  sample: Pick<IacSample, "speed" | "throttle" | "throttleReleased" | "idleActive">,
+): IacIdleMode {
+  if ((sample.speed ?? 0) > 2) return "driving";
+  if (sample.throttleReleased === false || (sample.throttle ?? 0) > 3) return "throttle";
+  if (sample.idleActive === false) return "inactive";
+  if (
+    sample.speed === undefined &&
+    sample.throttle === undefined &&
+    sample.throttleReleased === undefined &&
+    sample.idleActive === undefined
+  ) {
+    return "unknown";
+  }
+  return "idle";
+}
+
+/**
+ * Скорость, педаль и биты регуляции приходят реже основных оборотов
+ * (обогащение раз в несколько циклов). Чтобы классифицировать каждую точку,
+ * значения этих сигналов переносятся вперёд максимум на 4 секунды.
+ */
+export function carryForwardIacSignals(samples: IacSample[]): IacSample[] {
+  const keys = ["speed", "throttle", "throttleReleased", "idleActive", "acRequest", "powerSteeringActive", "acceleratedIdle"] as const;
+  const last = new Map<string, { value: number | boolean; time: number }>();
+  return samples.map((sample) => {
+    const out = { ...sample };
+    for (const key of keys) {
+      const value = sample[key];
+      if (value !== undefined) {
+        last.set(key, { value, time: sample.time });
+      } else {
+        const carried = last.get(key);
+        if (carried && sample.time - carried.time <= 4000) {
+          (out as Record<string, unknown>)[key] = carried.value;
+        }
+      }
+    }
+    return out;
+  });
+}
+
 /**
  * Офлайн-анализ записанного участка холостого хода. Пороговые значения
  * консервативные и предназначены для практической диагностики бензинового
@@ -57,13 +108,29 @@ export function analyzeIacSamples(
   options: IacAnalyzeOptions = {},
 ): IacAnalysisResult {
   const source = samples.some((sample) => sample.source === "native") ? "native" : "obd";
-  const validSamples = samples.filter((sample) => sample.rpm !== undefined && sample.rpm > 250);
+  const engineSamples = samples.filter((sample) => sample.rpm !== undefined && sample.rpm > 250);
+  const classified = carryForwardIacSignals(engineSamples).map((sample) => ({
+    sample,
+    mode: classifyIacIdleSample(sample),
+  }));
+  const validSamples = classified
+    .filter(({ mode }) => mode === "idle" || mode === "unknown")
+    .map(({ sample }) => sample);
+  const excludedDriving = classified.filter(({ mode }) => mode === "driving").length;
+  const excludedThrottle = classified.filter(({ mode }) => mode === "throttle").length;
+  const excludedInactive = classified.filter(({ mode }) => mode === "inactive").length;
+  const excludedTotal = excludedDriving + excludedThrottle + excludedInactive;
   const stats: IacAnalysisStats = {
     samples: samples.length,
     nativeSamples: samples.filter((sample) => sample.source === "native").length,
     dropCount: 0,
     oscillationCount: 0,
   };
+  if (engineSamples.length) {
+    stats.idleValidSamples = validSamples.length;
+    stats.idleValidShare = validSamples.length / engineSamples.length;
+    if (excludedDriving) stats.drivingExcludedSamples = excludedDriving;
+  }
   const findings: IacFinding[] = [];
   const base = {
     startedAt,
@@ -76,7 +143,7 @@ export function analyzeIacSamples(
     return {
       ...base,
       valid: false,
-      invalidReason: `Мало валидных точек с работающим двигателем: ${validSamples.length}. Анализ запускайте на холостом ходу при работающем двигателе.`,
+      invalidReason: `Мало точек, соответствующих режиму холостого хода: ${validSamples.length}. Анализ запускайте на стоящем автомобиле с работающим двигателем, не трогая педаль газа; участки движения и нажатой педали исключаются из статистики.`,
       stats,
       findings: [
         {
@@ -199,13 +266,16 @@ export function analyzeIacSamples(
     if (sign) lastSign = sign;
   }
 
-  const releasedFlags = validSamples.map((sample) => sample.throttleReleased).filter((v) => v !== undefined);
-  const throttleHigh = validSamples.some((sample) => (sample.throttle ?? 0) > 3);
-  if ((releasedFlags.length && releasedFlags.some((value) => value === false)) || throttleHigh) {
+  if (excludedTotal > 0 && engineSamples.length) {
+    const share = excludedTotal / engineSamples.length;
+    const parts: string[] = [];
+    if (excludedDriving) parts.push(`движение автомобиля — ${excludedDriving}`);
+    if (excludedThrottle) parts.push(`нажатие педали/дросселя — ${excludedThrottle}`);
+    if (excludedInactive) parts.push(`регуляция ХХ неактивна — ${excludedInactive}`);
     findings.push({
-      severity: "warn",
-      title: "Часть записи не соответствует холостому ходу",
-      text: "ЭБУ видел нажатие педали/открытие дросселя. Такие участки искажают статистику: повторите анализ, не трогая педаль газа и руль.",
+      severity: share > 0.4 ? "warn" : "info",
+      title: share > 0.4 ? "Большая часть записи — не режим холостого хода" : "Часть записи исключена из статистики",
+      text: `Из ${engineSamples.length} точек с работающим двигателем исключены ${excludedTotal} (${parts.join("; ")}). Статистика ниже посчитана только по ${validSamples.length} точкам, где автомобиль стоял, педаль была отпущена и ЭБУ регулировал холостой ход.${share > 0.4 ? " Для достоверной оценки повторите анализ на стоящем автомобиле, не трогая педаль газа." : ""}`,
     });
   }
 
