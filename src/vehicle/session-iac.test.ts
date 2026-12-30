@@ -653,3 +653,125 @@ test("analysis reports mostly non-idle recording as limited but honest", () => {
   expect(exclusion).toBeDefined();
   expect(exclusion?.severity).toBe("warn");
 });
+
+test("analysis builds health score and structured vacuum leak hypothesis", () => {
+  const started = Date.now() - 20_000;
+  const samples: IacSample[] = [];
+  for (let i = 0; i < 80; i++) {
+    samples.push({
+      time: started + i * 250,
+      source: "native",
+      rpm: 820 + (i % 3),
+      targetRpm: 750,
+      deltaRpm: 70 + (i % 3),
+      duty: 3.1,
+      adaptation: -6.2,
+      throttleReleased: true,
+      idleActive: true,
+      speed: 0,
+      coolant: 88,
+      voltage: 14.1,
+    });
+  }
+  const result = analyzeIacSamples(samples, started, started + 20_000, { nominalIdleRpm: 750 });
+  expect(result.valid).toBe(true);
+  expect(result.health?.value).toBeGreaterThan(0);
+  expect(result.health?.components.length).toBeGreaterThan(2);
+  const hypothesis = result.hypotheses?.find((item) => item.key === "vacuum-leak");
+  expect(hypothesis).toBeDefined();
+  expect(hypothesis?.confidence).toBe("high");
+  expect(hypothesis?.recommendations.length).toBeGreaterThan(0);
+  expect(result.recommendations?.length).toBeGreaterThan(0);
+});
+
+test("analysis detects weak idle response to air-conditioning load", () => {
+  const started = Date.now() - 12_000;
+  const samples: IacSample[] = [];
+  for (let i = 0; i < 120; i++) {
+    const time = started + i * 100;
+    const loaded = time >= started + 4000;
+    let rpm = 750;
+    if (time >= started + 4300 && time < started + 5200) rpm = 640;
+    else if (time >= started + 5200 && time < started + 5900) rpm = 705;
+    samples.push({
+      time,
+      source: "native",
+      rpm,
+      targetRpm: 750,
+      deltaRpm: rpm - 750,
+      duty: loaded ? 18 : 13,
+      adaptation: 0,
+      throttleReleased: true,
+      idleActive: true,
+      speed: 0,
+      acRequest: loaded,
+      coolant: 88,
+      voltage: 14.1,
+    });
+  }
+  const result = analyzeIacSamples(samples, started, started + 12_000, { nominalIdleRpm: 750 });
+  expect(result.loadResponse?.count).toBe(1);
+  const event = result.loadResponse?.events[0];
+  expect(event?.source).toBe("ac");
+  expect(event?.assessment).toBe("weak");
+  expect(event?.rpmDip).toBeGreaterThan(90);
+  expect(result.events?.some((item) => item.type === "load")).toBe(true);
+  expect(result.hypotheses?.some((item) => item.key === "iac-regulation")).toBe(true);
+});
+
+test("analysis summarizes cold-start warmup behavior", () => {
+  const started = Date.now() - 120_000;
+  const samples: IacSample[] = [];
+  for (let i = 0; i < 240; i++) {
+    const progress = i / 239;
+    const target = Math.round(1050 - progress * 300);
+    samples.push({
+      time: started + i * 500,
+      source: "native",
+      rpm: target + ((i % 3) - 1) * 6,
+      targetRpm: target,
+      duty: 24 - progress * 9,
+      adaptation: 0.5,
+      throttleReleased: true,
+      idleActive: true,
+      speed: 0,
+      coolant: 35 + progress * 47,
+      voltage: 14.2,
+    });
+  }
+  const result = analyzeIacSamples(samples, started, started + 120_000, { nominalIdleRpm: 750 });
+  expect(result.warmup?.assessment).toBe("normal");
+  expect(result.warmup?.coolantRise).toBeGreaterThan(40);
+  expect(result.warmup?.targetDropRpm).toBeGreaterThan(250);
+  expect(result.events?.some((item) => item.type === "warmup")).toBe(true);
+});
+
+test("analysis links a voltage dip with degraded idle power quality", () => {
+  const started = Date.now() - 10_000;
+  const samples: IacSample[] = [];
+  for (let i = 0; i < 100; i++) {
+    const time = started + i * 100;
+    const dipping = time >= started + 4000 && time < started + 5400;
+    const rpm = dipping ? 690 : 750;
+    samples.push({
+      time,
+      source: "native",
+      rpm,
+      targetRpm: 750,
+      deltaRpm: rpm - 750,
+      duty: 14,
+      adaptation: 0,
+      throttleReleased: true,
+      idleActive: true,
+      speed: 0,
+      coolant: 88,
+      voltage: dipping ? 12.8 : 14.2,
+    });
+  }
+  const result = analyzeIacSamples(samples, started, started + 10_000, { nominalIdleRpm: 750 });
+  expect(result.powerQuality?.voltageDropCount).toBeGreaterThan(0);
+  expect(result.powerQuality?.largestVoltageDrop).toBeGreaterThan(1);
+  expect(result.powerQuality?.assessment).toBe("bad");
+  expect(result.hypotheses?.some((item) => item.key === "power-supply")).toBe(true);
+  expect(result.events?.some((item) => item.type === "voltage")).toBe(true);
+});

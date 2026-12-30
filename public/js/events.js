@@ -24,6 +24,7 @@ import {
 } from "./actions/iac.js";
 import { sendRaw } from "./actions/raw.js";
 import { toggleRecording } from "./actions/recording.js";
+import { initIacAssistant } from "./iac-assistant.js";
 import { $ } from "./dom.js";
 import { saveSelection } from "./profile-utils.js";
 import {
@@ -95,6 +96,7 @@ export function bindEvents() {
   $("iac-modal").addEventListener("click", (event) => {
     if (event.target === $("iac-modal")) closeIacModal();
   });
+  initIacAssistant();
 
   $("fan-low").addEventListener("click", () => openFanModal(1));
   $("fan-high").addEventListener("click", () => openFanModal(2));

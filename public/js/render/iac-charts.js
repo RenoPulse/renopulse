@@ -324,6 +324,36 @@ function drawRpmChart(samples) {
       ctx.fillRect(x0, top, Math.max(2, x1 - x0), rowHeight);
     }
   });
+
+  const diagnosticEvents = (app.state.iac?.lastAnalysis?.events || [])
+    .filter((event) => event.time >= t0 && event.time <= t1)
+    .slice(0, 14);
+  for (const event of diagnosticEvents) {
+    const px = x(event.time);
+    const color = event.severity === "critical"
+      ? "rgba(248,113,113,0.75)"
+      : event.severity === "warn"
+        ? "rgba(251,191,36,0.65)"
+        : event.type === "load"
+          ? "rgba(96,165,250,0.55)"
+          : "rgba(167,243,208,0.42)";
+    ctx.strokeStyle = color;
+    ctx.lineWidth = event.severity === "critical" ? 1.8 : 1.1;
+    ctx.beginPath();
+    ctx.moveTo(px, rpmTop);
+    ctx.lineTo(px, eventsTop + rows.length * (rowHeight + 2));
+    ctx.stroke();
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.arc(px, rpmTop + 4, 2.3, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  if (diagnosticEvents.length) {
+    ctx.fillStyle = COLORS.label;
+    ctx.font = "9px Segoe UI, sans-serif";
+    ctx.textAlign = "left";
+    ctx.fillText("вертикальные метки — события анализа", left + 170, rpmTop + 12);
+  }
   durationLabel(ctx, width, height, t0, t1);
 }
 

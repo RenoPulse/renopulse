@@ -1,6 +1,7 @@
 import { $, escapeHtml, num } from "../dom.js";
 import { drawIacCharts, maybeFetchIacSamples } from "./iac-charts.js";
 import { currentProfile } from "../profile-utils.js";
+import { renderIacAssistant } from "../iac-assistant.js";
 import { app } from "../store.js";
 
 function value(id, text, cls = "") {
@@ -34,6 +35,67 @@ function findingHtml(finding) {
   return `<div class="iac-finding ${escapeHtml(finding.severity)}"><b>${escapeHtml(finding.title)}</b><p>${escapeHtml(finding.text)}</p></div>`;
 }
 
+function confidenceLabel(confidence) {
+  return confidence === "high" ? "высокая" : confidence === "medium" ? "средняя" : "низкая";
+}
+
+function healthHtml(health) {
+  if (!health) return "";
+  const cls = health.value >= 70 ? "good" : health.value >= 50 ? "warn" : "bad";
+  const components = (health.components || []).map((component) =>
+    `<div class="iac-health-component" title="${escapeHtml(component.detail)}"><span>${escapeHtml(component.title)}</span><b>${num(component.score, 0)}</b><div><i style="width:${Math.max(0, Math.min(100, component.score))}%"></i></div></div>`,
+  ).join("");
+  return `
+    <div class="iac-health ${cls}">
+      <div class="iac-health-main"><span>Индекс здоровья ХХ</span><b>${num(health.value, 0)}<small>/100</small></b><em>${escapeHtml(health.label)}</em></div>
+      <div class="iac-health-components">${components}</div>
+    </div>
+  `;
+}
+
+function hypothesesHtml(items) {
+  if (!items?.length) return "";
+  return `<div class="iac-section-title">Диагностические гипотезы</div><div class="iac-hypotheses">${items.slice(0, 5).map((item) => `
+    <details class="iac-hypothesis ${escapeHtml(item.confidence)}" ${item.confidence === "high" ? "open" : ""}>
+      <summary><b>${escapeHtml(item.title)}</b><span>${confidenceLabel(item.confidence)} вероятность</span></summary>
+      <p>${escapeHtml(item.summary)}</p>
+      <div class="iac-hypothesis-cols">
+        <div><h5>Улики</h5><ul>${(item.evidence || []).map((x) => `<li>${escapeHtml(x)}</li>`).join("")}</ul></div>
+        <div><h5>Что проверить</h5><ol>${(item.recommendations || []).map((x) => `<li>${escapeHtml(x)}</li>`).join("")}</ol></div>
+      </div>
+    </details>`).join("")}</div>`;
+}
+
+function recommendationsHtml(items) {
+  if (!items?.length) return "";
+  return `<div class="iac-recommendation-box"><b>Автоматические рекомендации</b><ol>${items.map((item) => `<li>${escapeHtml(item)}</li>`).join("")}</ol></div>`;
+}
+
+function eventsHtml(items) {
+  if (!items?.length) return "";
+  return `<details class="iac-events"><summary>Журнал диагностических событий (${items.length})</summary><div>${items.slice(0, 20).map((event) => `
+    <div class="iac-event ${escapeHtml(event.severity)}"><time>${new Date(event.time).toLocaleTimeString("ru-RU", { hour12: false })}</time><div><b>${escapeHtml(event.title)}</b><p>${escapeHtml(event.text)}</p></div></div>`).join("")}</div></details>`;
+}
+
+function advancedSummaryHtml(analysis) {
+  const rows = [];
+  if (analysis.powerQuality) {
+    rows.push(["Питание", analysis.powerQuality.detail, analysis.powerQuality.assessment === "bad" ? "critical" : analysis.powerQuality.assessment === "suspicious" ? "warn" : "ok"]);
+  }
+  if (analysis.loadResponse?.count) {
+    rows.push([
+      "Реакция на нагрузку",
+      `событий: ${analysis.loadResponse.count}; средний провал ${num(analysis.loadResponse.averageDipRpm, 0)} об/мин; восстановление ${num((analysis.loadResponse.averageRecoveryMs ?? 0) / 1000, 1)} с; медленных/слабых: ${analysis.loadResponse.slowCount}/${analysis.loadResponse.weakCount}`,
+      analysis.loadResponse.weakCount ? "critical" : analysis.loadResponse.slowCount ? "warn" : "ok",
+    ]);
+  }
+  if (analysis.warmup && analysis.warmup.assessment !== "unknown") {
+    rows.push(["Прогрев", analysis.warmup.detail, analysis.warmup.assessment === "normal" ? "ok" : "warn"]);
+  }
+  if (!rows.length) return "";
+  return `<div class="iac-advanced-summary">${rows.map(([title, text, cls]) => `<div class="${cls}"><b>${escapeHtml(title)}</b><span>${escapeHtml(text)}</span></div>`).join("")}</div>`;
+}
+
 function renderAnalysis(analysis) {
   const stats = analysis.stats || {};
   const rows = [
@@ -63,8 +125,13 @@ function renderAnalysis(analysis) {
   const findings = (analysis.findings || []).map(findingHtml).join("");
   return `
     ${analysis.valid === false ? `<div class="iac-finding warn"><b>Анализ ограничен</b><p>${escapeHtml(analysis.invalidReason || "")}</p></div>` : ""}
+    ${healthHtml(analysis.health)}
     <div class="iac-summary">${summary}</div>
+    ${advancedSummaryHtml(analysis)}
     <div class="iac-findings">${findings}</div>
+    ${hypothesesHtml(analysis.hypotheses)}
+    ${recommendationsHtml(analysis.recommendations)}
+    ${eventsHtml(analysis.events)}
   `;
 }
 
@@ -215,4 +282,5 @@ export function renderIac() {
   }
 
   maybeFetchIacSamples();
+  renderIacAssistant();
 }
